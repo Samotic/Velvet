@@ -1,6 +1,7 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
+import { CARD_SIZES } from '@/lib/images';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -192,11 +193,11 @@ function Watchlist() {
             <div key={item.id} className="poster-card" style={{ position: 'relative' }}>
               <Link href={hrefFor(item.contentType, item.contentId)} className="poster-shell">
                 {item.poster ? (
-                  <Image
+                  <CatalogImage
                     src={item.poster}
                     alt={item.contentTitle}
-                    fill
-                    sizes="(min-width:1180px) 220px, 44vw"
+                    variant="card"
+                    sizes={CARD_SIZES}
                   />
                 ) : (
                   <div className="poster-fallback">{item.contentTitle.charAt(0)}</div>

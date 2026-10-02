@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -62,10 +62,10 @@ export function TopRated() {
         <div className="editorial">
           <Link href={hrefFor(lead.type, lead.id)} className="editorial-lead">
             {lead.posterUrl && (
-              <Image
+              <CatalogImage
                 src={lead.posterUrl}
                 alt=""
-                fill
+                variant="card"
                 sizes="(min-width:1024px) 520px, 100vw"
               />
             )}

@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import { useEffect, useState } from 'react';
 
 import { browse } from '@/lib/catalog';
@@ -93,10 +93,10 @@ function Column({ posters, className }: { posters: string[]; className: string }
       {looped.map((src, i) => (
         <div key={i} className="poster-tile">
           {src && (
-            <Image
+            <CatalogImage
               src={src}
               alt=""
-              fill
+              variant="card"
               sizes="(max-width: 900px) 0px, 30vw"
               className="poster-tile-img"
               /* Eager, not lazy. These tiles fill the visible panel on load, so
@@ -104,7 +104,7 @@ function Column({ posters, className }: { posters: string[]; className: string }
                  exactly how this looked before. Not `priority` either: that
                  preloads ahead of the form, and the form is what matters. */
               loading="eager"
-              aria-hidden="true"
+              ariaHidden
             />
           )}
         </div>

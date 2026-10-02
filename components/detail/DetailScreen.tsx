@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -63,17 +63,17 @@ export function DetailScreen({ type, id }: { type: ContentType; id: string }) {
       <section className="detail-hero">
         <div className={`detail-backdrop${item.backdropUrl ? '' : ' plain'}`}>
           {item.backdropUrl && (
-            <Image src={item.backdropUrl} alt="" fill priority sizes="100vw" />
+            <CatalogImage src={item.backdropUrl} alt="" variant="backdrop" priority sizes="100vw" />
           )}
         </div>
 
         <div className="detail-hero-inner">
           <div className="detail-poster">
             {item.posterUrl ? (
-              <Image
+              <CatalogImage
                 src={item.posterUrl}
                 alt={item.title}
-                fill
+                variant="detail"
                 priority
                 sizes="(min-width:900px) 260px, 172px"
               />
@@ -154,7 +154,7 @@ export function DetailScreen({ type, id }: { type: ContentType; id: string }) {
                 <div key={c.id} className="cast-card">
                   <div className="cast-photo">
                     {c.photoUrl ? (
-                      <Image src={c.photoUrl} alt="" fill sizes="116px" />
+                      <CatalogImage src={c.photoUrl} alt="" variant="person" sizes="116px" />
                     ) : (
                       initial(c.name)
                     )}

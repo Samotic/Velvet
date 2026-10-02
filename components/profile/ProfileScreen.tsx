@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -284,7 +284,7 @@ export function ProfileScreen({ username }: { username: string }) {
                 className="pinned-card"
               >
                 <div className="pinned-shell">
-                  {p.poster && <Image src={p.poster} alt="" fill sizes="108px" />}
+                  {p.poster && <CatalogImage src={p.poster} alt="" variant="card" sizes="108px" />}
                   <div className="pinned-hover">
                     <span className="t">{p.title}</span>
                   </div>
@@ -400,7 +400,7 @@ export function ProfileScreen({ username }: { username: string }) {
                   className="result-row"
                 >
                   <div className="result-thumb">
-                    {r.poster && <Image src={r.poster} alt="" fill sizes="62px" />}
+                    {r.poster && <CatalogImage src={r.poster} alt="" variant="thumb" sizes="62px" />}
                   </div>
                   <div className="result-body">
                     <div className="result-title">{r.contentTitle}</div>
@@ -545,7 +545,7 @@ function Overview({
             {activity.map((a) => (
               <Link key={a.id} href={hrefFor(a.contentType, a.contentId)} className="activity-row">
                 <div className="activity-thumb">
-                  {a.poster && <Image src={a.poster} alt="" fill sizes="42px" />}
+                  {a.poster && <CatalogImage src={a.poster} alt="" variant="thumb" sizes="42px" />}
                 </div>
                 <div className="activity-body">
                   <div className="activity-text">

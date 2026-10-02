@@ -197,6 +197,21 @@ body {
   color: var(--on-accent);
 }
 
+/* Catalogue artwork: posters, covers, backdrops and cast photos, rendered as a
+   plain <img> by components/ui/CatalogImage so TMDB and IGDB serve their own
+   files at their own sizes. This is exactly the geometry `next/image` with
+   `fill` sets inline, so every `object-fit: cover` rule below still applies and
+   swapping one for the other shifts nothing. `color: transparent` keeps alt
+   text from flashing before the file lands, as next/image also does. */
+.fill-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  color: transparent;
+}
+
 /* §4: one focus ring for every interactive element. Held at zero specificity
    with :where() so a component can still place its own — but a component that
    removes it without replacing it now stands out as the exception it is. */

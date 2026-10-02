@@ -1,6 +1,7 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
+import { CARD_SIZES } from '@/lib/images';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 
@@ -110,12 +111,12 @@ export function PosterCard({
     >
       <div className="poster-shell">
         {item.posterUrl ? (
-          <Image
+          <CatalogImage
             src={item.posterUrl}
             alt={item.title}
-            fill
+            variant="card"
             priority={priority}
-            sizes="(min-width:1360px) 200px, (min-width:900px) 22vw, 44vw"
+            sizes={CARD_SIZES}
           />
         ) : (
           <div className="poster-fallback">{item.title.charAt(0)}</div>

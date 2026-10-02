@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -289,14 +289,9 @@ function Advisor() {
                   Posters for the titles this reply recommended. Resolved from
                   the catalogue, never generated — see AiMedia.
 
-                  `unoptimized` on purpose. These are already TMDB CDN URLs,
-                  sized and cached by TMDB; routing them through next/image
-                  would put every poster through Vercel's optimiser and bill
-                  the transformation and the bandwidth to us for artwork
-                  somebody else is already serving well. The direct-message
-                  Photo component keeps the optimiser — its images are ours, on
-                  Cloudinary, and arbitrary sizes from a camera roll are
-                  exactly what it earns its keep on.
+                  CatalogImage, which is where the reasoning for keeping TMDB
+                  and IGDB artwork off the optimiser now lives — this row was
+                  the first place to opt out and is no longer the exception.
 
                   The wrapper holds the ratio, so the row is the right height
                   before a byte arrives and the thread does not jump.
@@ -311,12 +306,10 @@ function Advisor() {
                         style={{ aspectRatio: String(art.aspect) }}
                         aria-label={art.title}
                       >
-                        <Image
+                        <CatalogImage
                           src={art.url}
                           alt={art.title}
-                          fill
-                          unoptimized
-                          loading="lazy"
+                          variant="card"
                           sizes="120px"
                         />
                       </Link>

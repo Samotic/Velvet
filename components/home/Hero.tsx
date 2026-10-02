@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 
 import { StarFilled } from '@/components/icons';
@@ -86,10 +86,10 @@ export function Hero({
             aria-label={c.title}
           >
             {c.posterUrl ? (
-              <Image
+              <CatalogImage
                 src={c.posterUrl}
                 alt=""
-                fill
+                variant="card"
                 sizes="(min-width:1024px) 260px, 190px"
                 priority={c.id === item.id}
               />

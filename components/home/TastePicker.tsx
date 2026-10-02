@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useToast } from '@/components/Toast';
@@ -117,7 +117,13 @@ export function TastePicker({ onSeeded }: { onSeeded: (feed: FeedResponse) => vo
               <div key={k} className={`taste-cell${value ? ' rated' : ''}`}>
                 <div className="taste-poster">
                   {i.poster ? (
-                    <Image src={i.poster} alt="" fill sizes="20vw" className="taste-poster-img" />
+                    <CatalogImage
+                      src={i.poster}
+                      alt=""
+                      variant="card"
+                      sizes="20vw"
+                      className="taste-poster-img"
+                    />
                   ) : (
                     <span className="taste-poster-fallback">{i.title.slice(0, 18)}</span>
                   )}

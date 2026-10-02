@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import CatalogImage from '@/components/ui/CatalogImage';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -114,7 +114,9 @@ export function FriendsActivity() {
               className="activity-thumb"
               aria-label={item.contentTitle}
             >
-              {item.poster && <Image src={item.poster} alt="" fill sizes="42px" />}
+              {item.poster && (
+                <CatalogImage src={item.poster} alt="" variant="thumb" sizes="42px" />
+              )}
             </Link>
 
             <div className="activity-body">
