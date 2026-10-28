@@ -75,6 +75,21 @@ export const env = {
    * responds — revisit the pin once its capacity settles.
    */
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
+  /**
+   * A second pinned model, tried only when the first cannot serve the request
+   * at all — a 429 or a 503, never a refusal and never a bad request.
+   *
+   * The pin exists so answers do not move under a running deployment, and this
+   * does not undo it: the fallback is an exact id, it is logged on every call
+   * that uses it, and it is reached only when the alternative is no answer.
+   * The free tier's per-day quota is **per model** (20 on this key), so when
+   * the pinned model is spent the second one is usually the difference between
+   * a working advisor and a dead one for the rest of the day.
+   *
+   * Set it to the same value as GEMINI_MODEL, or to an empty string, to turn
+   * the fallback off.
+   */
+  geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.6-flash',
 
   /* Anthropic — retained behind the flag until the migration is signed off. */
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',

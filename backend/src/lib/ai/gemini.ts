@@ -16,6 +16,7 @@ import {
   AiBlockedError,
   AiNotConfiguredError,
   BLOCKING_FINISH_REASONS,
+  capacityOutage,
   logCall,
   withRetry,
   type AIProvider,
@@ -81,6 +82,90 @@ const MAX_OUTPUT_TOKENS = 2048;
  * path that may not be exercised often.
  */
 const THINKING_LEVEL = ThinkingLevel.LOW;
+
+/* ----------------------------- model selection ---------------------------- */
+
+/**
+ * How long the pinned model is skipped after it reports it cannot serve.
+ *
+ * A 503 "high demand" is a blip, so two minutes. A 429 states its own window
+ * and that number is used instead — a per-day quota answers `retryDelay` in
+ * the tens of thousands of seconds, and skipping the model for exactly that
+ * long is what turns a dead advisor into a working one without a deploy.
+ */
+const BUSY_COOLDOWN_MS = 2 * 60_000;
+/** Nothing is skipped for longer than a day; quotas reset on a daily clock. */
+const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
+
+/** Set while the pinned model is known to be refusing. Process-local. */
+let primaryBlockedUntil = 0;
+
+const fallbackModel = env.geminiFallbackModel.trim();
+const hasFallback = fallbackModel !== '' && fallbackModel !== env.geminiModel;
+
+/**
+ * Which models to try, in order.
+ *
+ * The pinned model goes last rather than being dropped while it is cooling
+ * down: if the fallback is also spent, one attempt at the primary is better
+ * than telling the user there is nothing left to try.
+ */
+function modelOrder(): string[] {
+  if (!hasFallback) return [env.geminiModel];
+  return Date.now() < primaryBlockedUntil
+    ? [fallbackModel, env.geminiModel]
+    : [env.geminiModel, fallbackModel];
+}
+
+/** Records that a model cannot serve, so later requests skip it immediately. */
+function noteOutage(model: string, retryAfterMs: number | undefined, kind: string): void {
+  if (model !== env.geminiModel) return;
+  const window = Math.min(retryAfterMs ?? BUSY_COOLDOWN_MS, MAX_COOLDOWN_MS);
+  primaryBlockedUntil = Date.now() + window;
+  console.warn(
+    `ai gemini: ${model} unavailable (${kind}), skipping it for ~${Math.round(window / 1000)}s` +
+      (hasFallback ? `; using ${fallbackModel}` : '; no fallback configured'),
+  );
+}
+
+/**
+ * Runs one call against the first model that can serve it.
+ *
+ * `run` is handed the model id so each entry point keeps its own request
+ * shape. Only a capacity failure moves to the next model: a refusal, a bad
+ * request or an empty response is an outcome of *this* request and would
+ * repeat identically on another model, at double the cost.
+ */
+async function withModelFallback<T>(
+  label: string,
+  run: (model: string) => Promise<T>,
+): Promise<{ value: T; model: string }> {
+  const models = modelOrder();
+  let lastError: unknown;
+
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    try {
+      const value = await withRetry(`${label} (${model})`, async () => {
+        try {
+          return await run(model);
+        } catch (err) {
+          throw toAIError(err);
+        }
+      });
+      return { value, model };
+    } catch (err) {
+      lastError = err;
+      const outage = capacityOutage(err);
+      if (!outage) throw err;
+      noteOutage(model, outage.retryAfterMs, outage.kind);
+      // Last model in the order: nothing left to try, so the caller hears it.
+      if (i === models.length - 1) throw err;
+    }
+  }
+
+  throw lastError;
+}
 
 /**
  * Anthropic's `assistant` is Gemini's `model`. Converted at the boundary so
@@ -179,24 +264,22 @@ export const geminiProvider: AIProvider = {
     const ai = getClient();
     const startedAt = Date.now();
 
-    const response = await withRetry('gemini.chat', async () => {
-      try {
-        return await ai.models.generateContent({
-          model: env.geminiModel,
-          contents: toContents(messages),
-          config: buildConfig(opts),
-        });
-      } catch (err) {
-        throw toAIError(err);
-      }
-    });
+    const { value: response, model } = await withModelFallback('gemini.chat', (m) =>
+      ai.models.generateContent({
+        model: m,
+        contents: toContents(messages),
+        config: buildConfig(opts),
+      }),
+    );
 
     const { text, finishReason } = extractText(response);
 
     const result: ChatResult = {
       text,
       ...usage(response),
-      model: env.geminiModel,
+      // The model that actually answered, not the one we asked for first — the
+      // cost line is worthless if it names a model that refused.
+      model,
       finishReason,
     };
 
@@ -220,43 +303,35 @@ export const geminiProvider: AIProvider = {
     const ai = getClient();
     const startedAt = Date.now();
 
-    const response = await withRetry('gemini.transcribe', async () => {
-      try {
-        return await ai.models.generateContent({
-          model: env.geminiModel,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { inlineData: { mimeType: audio.mimeType, data: audio.data } },
-                {
-                  text:
-                    'Transcribe this audio verbatim. Reply with the transcription only — ' +
-                    'no preamble, no quotation marks, no commentary. If there is no ' +
-                    'intelligible speech, reply with nothing at all.',
-                },
-              ],
-            },
-          ],
-          config: {
-            safetySettings: SAFETY_SETTINGS,
-            thinkingConfig: { thinkingLevel: THINKING_LEVEL },
-            maxOutputTokens: 600,
-            temperature: 0,
+    const { value: response, model } = await withModelFallback('gemini.transcribe', (m) =>
+      ai.models.generateContent({
+        model: m,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: audio.mimeType, data: audio.data } },
+              {
+                text:
+                  'Transcribe this audio verbatim. Reply with the transcription only — ' +
+                  'no preamble, no quotation marks, no commentary. If there is no ' +
+                  'intelligible speech, reply with nothing at all.',
+              },
+            ],
           },
-        });
-      } catch (err) {
-        throw toAIError(err);
-      }
-    });
+        ],
+        config: {
+          safetySettings: SAFETY_SETTINGS,
+          thinkingConfig: { thinkingLevel: THINKING_LEVEL },
+          maxOutputTokens: 600,
+          temperature: 0,
+        },
+      }),
+    );
 
     const { text, finishReason } = extractText(response);
 
-    logCall(
-      'gemini',
-      { ...usage(response), model: env.geminiModel, finishReason },
-      startedAt,
-    );
+    logCall('gemini', { ...usage(response), model, finishReason }, startedAt);
 
     return text.trim();
   },
@@ -274,17 +349,13 @@ export const geminiProvider: AIProvider = {
     const ai = getClient();
     const startedAt = Date.now();
 
-    const iterable = await withRetry('gemini.stream', async () => {
-      try {
-        return await ai.models.generateContentStream({
-          model: env.geminiModel,
-          contents: toContents(messages),
-          config: buildConfig(opts),
-        });
-      } catch (err) {
-        throw toAIError(err);
-      }
-    });
+    const { value: iterable, model } = await withModelFallback('gemini.stream', (m) =>
+      ai.models.generateContentStream({
+        model: m,
+        contents: toContents(messages),
+        config: buildConfig(opts),
+      }),
+    );
 
     let sawText = false;
     let last: GenerateContentResponse | null = null;
@@ -307,7 +378,7 @@ export const geminiProvider: AIProvider = {
     }
 
     if (last) {
-      logCall('gemini', { model: env.geminiModel, ...usage(last), finishReason }, startedAt);
+      logCall('gemini', { model, ...usage(last), finishReason }, startedAt);
     }
   },
 };

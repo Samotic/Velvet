@@ -8,10 +8,12 @@ import {
   AiBlockedError,
   AiNotConfiguredError,
   askAdvisor,
+  capacityOutage,
   extractTitles,
   followUps,
   supportsVoice,
   transcribe,
+  type Outage,
   type TasteProfile,
 } from '../lib/ai';
 import { isValidAudioDataUrl, stripMimeParams } from '../services/cloudinary';
@@ -220,6 +222,22 @@ async function linkTitles(text: string): Promise<{ text: string; media: AdvisorM
   return { text: out, media };
 }
 
+/**
+ * What to tell the user when the provider cannot serve the request.
+ *
+ * Both sentences are true statements about the server, not about them, and
+ * neither invites a retry that cannot work. The hours are rounded up: "resets
+ * in 1 hour" at 61 minutes would be a promise the clock does not keep.
+ */
+function outageMessage(outage: Outage): string {
+  if (outage.kind !== 'quota') {
+    return 'The advisor is in heavy demand right now. Try again in a moment.';
+  }
+  const hours = outage.retryAfterMs ? Math.ceil(outage.retryAfterMs / 3_600_000) : 0;
+  const when = hours > 0 ? ` It resets in about ${hours} hour${hours === 1 ? '' : 's'}.` : '';
+  return `The advisor has used up this server's model quota for today.${when}`;
+}
+
 /* --------------------------------- chat ---------------------------------- */
 
 /** POST /api/ai/chat */
@@ -380,6 +398,23 @@ export async function chat(req: Request, res: Response): Promise<Response> {
     if (consumed) await refundQuota(userId).catch(() => {});
 
     if (err instanceof AiNotConfiguredError) return fail(res, err.message, 503);
+
+    /**
+     * The provider could not serve the request at all — its quota is spent or
+     * it is overloaded. Neither is a fault of this request, and both used to
+     * reach the user as "The advisor could not reply just now", which reads as
+     * a bug and invites a retry that cannot work: a free-tier per-day quota
+     * answers with a window measured in hours.
+     *
+     * 503, like the not-configured case: the server cannot serve this, and the
+     * client shows whichever sentence is true rather than guessing from the
+     * status.
+     */
+    const outage = capacityOutage(err);
+    if (outage) {
+      console.warn(`ai chat unavailable (${outage.kind}, retryAfter=${outage.retryAfterMs ?? '?'}ms)`);
+      return fail(res, outageMessage(outage), 503);
+    }
 
     // A refusal is an outcome, not a fault. Gemini's filters can fire on the
     // ordinary subject matter of a film app, and the user is owed a sentence

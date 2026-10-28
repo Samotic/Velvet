@@ -34,12 +34,9 @@ export function AiOpinion({ item }: { item: CatalogDetail }) {
       );
       setAnswer(res.message.content);
     } catch (err) {
-      // A 429 is the daily cap; the server's own message explains it.
-      if (err instanceof ApiError && err.status === 503) {
-        setError('The advisor is not configured on this server yet.');
-      } else {
-        setError(err instanceof ApiError ? err.message : 'The advisor could not answer.');
-      }
+      // The server's own sentence: a 503 is "no key", "quota spent for today"
+      // or "briefly overloaded", and only it knows which. See AdvisorScreen.
+      setError(err instanceof ApiError ? err.message : 'The advisor could not answer.')
     } finally {
       setBusy(false);
     }

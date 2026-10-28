@@ -841,6 +841,32 @@ resolves to Gemini rather than silently falling back to the retired provider.
 - **Model is pinned, never a `-latest` alias** (`GEMINI_MODEL`, default
   `gemini-3.6-flash`). An alias moves the model under a running deployment and
   the first sign is changed answers.
+- **A second pinned model catches a spent quota** (`GEMINI_FALLBACK_MODEL`,
+  default `gemini-3.6-flash`). The free tier's requests-per-day quota is **per
+  model** — 20 on the key this ran on — so a key that has answered twenty
+  questions on the pinned model is a *dead advisor for the rest of the day*,
+  which is exactly how it was found: every `/api/ai/chat` returning the
+  generic 502 "The advisor could not reply just now". The fallback is reached
+  only on a 429 or a 503, never on a refusal or a bad request — those would
+  repeat identically on another model at double the cost — it is an exact id
+  rather than an alias, and `logCall` names the model that actually answered,
+  so the pin's promise is kept: nothing moves silently. Once the pinned model
+  reports it cannot serve, it is **skipped for the window it stated**
+  (`retryDelay`, ~14h for a daily quota), so only the first request of each
+  window pays for the discovery.
+- **A wait longer than `MAX_BACKOFF_MS` is not retried, it is reported.** A
+  per-day 429 states its window in the same field a per-minute 429 does, and
+  that number is hours. Capping it at 20s and retrying twice made the user wait
+  40s for a request that could not succeed before tomorrow. `retryPlan` in
+  `provider.ts` owns that decision and `capacity.test.ts` holds it.
+- **"Out of quota" and "briefly overloaded" are different sentences, and both
+  are 503.** `capacityOutage` tells them apart by the stated window, and the
+  client shows **the server's message** rather than inferring one from the
+  status — answering every 503 with "the advisor is not configured" told
+  everyone the server had never been set up when its model quota had simply
+  run out. The per-account cap (`AI_FREE_DAILY_MESSAGES`, 25) is unrelated and
+  larger than the free tier's per-model 20/day: the provider's quota can be
+  spent long before any one user reaches their own.
 - **`thinkingLevel: MINIMAL`.** Reasoning tokens bill at the output rate, and a
   200-word recommendation does not need deliberation. Thinking tokens are still
   added to the output count in the log so the cost line stays honest.

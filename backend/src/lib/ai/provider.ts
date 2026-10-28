@@ -130,11 +130,69 @@ const MAX_ATTEMPTS = 3;
 const isRetryable = (status?: number) => status === 429 || (status !== undefined && status >= 500);
 
 /**
- * Longest we will sit on a retry. Gemini's free tier answers a 429 with a
- * ~15s window; anything much beyond that is better surfaced to the user than
- * held open, because a request nobody is still waiting for costs the same.
+ * Longest we will sit on a retry. Gemini's free tier answers a per-minute 429
+ * with a ~15s window; anything much beyond that is better surfaced to the user
+ * than held open, because a request nobody is still waiting for costs the same.
  */
-const MAX_BACKOFF_MS = 20_000;
+export const MAX_BACKOFF_MS = 20_000;
+
+/**
+ * Whether to retry at all, and for how long.
+ *
+ * The third clause is the one that matters, and it was missing: a **daily**
+ * quota 429 states its own window in the same field a per-minute 429 does, and
+ * that number is hours. Capping it at MAX_BACKOFF_MS and retrying anyway made
+ * the user wait 20s, then 20s again, for a request that could not succeed
+ * before tomorrow. A wait we are not willing to hold is not a wait — it is an
+ * answer, and the caller should get it immediately.
+ */
+export function retryPlan(
+  status: number | undefined,
+  askedMs: number | undefined,
+  attempt: number,
+): { retry: boolean; waitMs: number } {
+  if (!isRetryable(status)) return { retry: false, waitMs: 0 };
+  if (askedMs !== undefined && askedMs > MAX_BACKOFF_MS) return { retry: false, waitMs: 0 };
+  // 1.5s base rather than a few hundred ms: a 503 from Gemini is a capacity
+  // blip measured in seconds, and retrying inside a second just spends the
+  // remaining attempts before it clears.
+  return { retry: true, waitMs: Math.min(askedMs ?? 2 ** (attempt - 1) * 1500, MAX_BACKOFF_MS) };
+}
+
+/**
+ * Anything longer than this is a quota that resets on a clock, not a queue
+ * that is briefly full. The distinction is the whole difference between "try
+ * again in a moment" and "this server is done for today", and the user is owed
+ * whichever is true.
+ */
+const QUOTA_WINDOW_MS = 60_000;
+
+export type Outage = {
+  kind: 'quota' | 'busy';
+  /** How long the provider said to wait, when it said so. */
+  retryAfterMs?: number;
+};
+
+/**
+ * Reads a provider failure as a capacity outage, or not one at all.
+ *
+ * Exported because the controller has to tell these apart: a 502 reading "the
+ * advisor could not reply just now" is what a user sees today when the real
+ * situation is that the server's daily model quota ran out hours ago, and no
+ * amount of retrying on their part will change it.
+ */
+export function capacityOutage(err: unknown): Outage | null {
+  if (!(err instanceof AIError)) return null;
+  const { status, retryAfterMs } = err;
+  if (status === 429) {
+    return {
+      kind: retryAfterMs !== undefined && retryAfterMs > QUOTA_WINDOW_MS ? 'quota' : 'busy',
+      retryAfterMs,
+    };
+  }
+  if (status !== undefined && status >= 500) return { kind: 'busy', retryAfterMs };
+  return null;
+}
 
 /**
  * Three attempts, exponential with jitter — but the provider's own retry
@@ -148,7 +206,8 @@ const MAX_BACKOFF_MS = 20_000;
  *
  * 400 is never retried — a malformed request fails identically the second time
  * and the third, so retrying only multiplies the latency before the error the
- * caller was always going to get.
+ * caller was always going to get. Nor is a wait longer than MAX_BACKOFF_MS:
+ * see `retryPlan`.
  */
 export async function withRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
   let lastError: unknown;
@@ -159,19 +218,16 @@ export async function withRetry<T>(label: string, fn: () => Promise<T>): Promise
     } catch (err) {
       lastError = err;
       const status = err instanceof AIError ? err.status : undefined;
-      if (!isRetryable(status) || attempt === MAX_ATTEMPTS) throw err;
-
-      // 1.5s base rather than a few hundred ms: a 503 from Gemini is a capacity
-      // blip measured in seconds, and retrying inside a second just spends the
-      // remaining attempts before it clears.
       const asked = err instanceof AIError ? err.retryAfterMs : undefined;
-      const backoff = Math.min(asked ?? 2 ** (attempt - 1) * 1500, MAX_BACKOFF_MS);
+      const plan = retryPlan(status, asked, attempt);
+      if (!plan.retry || attempt === MAX_ATTEMPTS) throw err;
+
       const jitter = Math.random() * 250;
       console.warn(
-        `${label}: attempt ${attempt} failed (${status}), retrying in ~${Math.round(backoff)}ms` +
+        `${label}: attempt ${attempt} failed (${status}), retrying in ~${Math.round(plan.waitMs)}ms` +
           (asked ? ' (provider-specified)' : ''),
       );
-      await new Promise((r) => setTimeout(r, backoff + jitter));
+      await new Promise((r) => setTimeout(r, plan.waitMs + jitter));
     }
   }
 

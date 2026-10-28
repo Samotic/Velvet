@@ -52,7 +52,8 @@ integrations are live.
 | `IGDB_CLIENT_ID` | dev.twitch.tv/console/apps → your app's Client ID. | The Games tab is empty. Films and series are unaffected. |
 | `IGDB_CLIENT_SECRET` | Same app → Client Secret. | As above — both are needed together. |
 | `GEMINI_API_KEY` | aistudio.google.com/apikey | The advisor answers 503 with a "not configured" state. Voice questions fail too, since transcription runs through the same provider. |
-| `GEMINI_MODEL` | Defaults to `gemini-3.6-flash`. Pin an exact model, never a `-latest` alias. | Falls back to the default. Note this repo currently runs `gemini-3.7-flash` — set it explicitly to match. |
+| `GEMINI_MODEL` | Defaults to `gemini-3.6-flash`. Pin an exact model, never a `-latest` alias. | Falls back to the default. |
+| `GEMINI_FALLBACK_MODEL` | Defaults to `gemini-3.6-flash`. A second pinned model, tried only when the first answers 429 or 503. Set it equal to `GEMINI_MODEL`, or empty, to disable. | Falls back to the default, which is the same model the default pin uses — so with both unset there is effectively no fallback. Set one of the two explicitly. |
 | `AI_PROVIDER` | `gemini` (default) or `anthropic`. Anything unrecognised resolves to Gemini. | Defaults to Gemini. |
 | `ANTHROPIC_API_KEY` | console.anthropic.com. Only read when `AI_PROVIDER=anthropic`. | Nothing, unless you switched the provider — then the advisor is 503. |
 | `ANTHROPIC_MODEL` | Defaults to `claude-sonnet-4-6`. Only read when `AI_PROVIDER=anthropic`. | Falls back to the default. |

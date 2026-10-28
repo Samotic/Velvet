@@ -104,12 +104,15 @@ function Advisor() {
         setMessages((prev) => prev.filter((m) => m.id !== provisional.id));
         setDraft(body);
 
-        // A 429 is the daily cap; the server's own message explains it.
-        if (err instanceof ApiError && err.status === 503) {
-          toast.bad('The advisor is not configured yet.');
-        } else {
-          toast.bad(err instanceof ApiError ? err.message : 'The advisor could not reply');
-        }
+        /**
+         * The server's own sentence, always — it is the only thing that knows
+         * which of these happened: no key configured, the model's daily quota
+         * spent, the provider briefly overloaded, the daily per-account cap
+         * reached, or the question refused. This used to answer every 503 with
+         * "not configured", so a server whose model quota had run out told
+         * everyone it had never been set up.
+         */
+        toast.bad(err instanceof ApiError ? err.message : 'The advisor could not reply');
       } finally {
         setThinking(false);
         inputRef.current?.focus();
