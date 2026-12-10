@@ -212,6 +212,52 @@ menu.
 Movies / Series / Games have no routes — they set `?filter=` on the home
 screen, the same state the tab row drives, so nav and tabs always agree.
 
+## v2 — the redesign scope (branch `redesign-light`)
+
+A second design system lives beside the one above, in `components/v2/`. It
+exists so the redesigned screens can change without the sign-in screens moving
+a pixel.
+
+**`/signin` and `/signup` must never change**, and neither may anything they
+import: `app/layout.tsx`, `app/globals.css`, `app/(auth)/layout.tsx`, `Toast`,
+`Ripple`, `States`, `CatalogImage`, `PosterWall`, `GoogleButton`,
+`AuthProvider`, `lib/api.ts`, `lib/auth*.ts`, `lib/catalog.ts`,
+`lib/contentTypes.ts`, `lib/homeFilters.ts`, `lib/images.ts`,
+`lib/ratings.ts`, `lib/session*.ts`, `lib/socket.ts`, `middleware.ts`, the
+Tailwind / PostCSS / Next configs and the icon files in `app/`. v2 code may
+*import* these; it never edits them. Where v2 needs different behaviour (image
+sizes, for instance), it gets its own module.
+
+- **Every v2 rule is scoped under `.v2-theme`**, tokens included: no `:root`,
+  no `html`/`body`, no bare element selectors. The App Router keeps a page's
+  stylesheet loaded after client-side navigation, so signing out of a v2 page
+  lands on `/signin` with `v2.css` still in the document. That was tested:
+  `/signin`'s computed styles stay identical, because nothing in the file can
+  match outside the wrapper.
+- **`<V2Theme>` is the wrapper.** It goes on the v2 screens only: home, the
+  Advisor, the title pages, profile and search.
+- **Tokens are `--v2-*`** and components read nothing else, so a palette is a
+  token block, not a component change. The `--v-*` tokens above are untouched.
+- **Shared pieces:** `V2Nav` (wordmark, centred search, Advisor / Messages /
+  notifications / profile menu; two rows below 860px), `V2Button` /
+  `V2ButtonLink` (primary fill or ghost, rippling), `V2Chip` (`aria-pressed` is
+  the selected state), `V2PosterCard`, `V2TypeTag`, `V2Rating`, `.v2-panel`,
+  `.v2-hero`, `.v2-skeleton`.
+- **Content-type colours** (`--v2-film`, `--v2-series`, `--v2-game`) and the
+  rating gold are the v2 departures from "one hue". They label *what a thing
+  is*, like the semantic colours, and never decorate.
+- **The palette is sign-in's**, decided after reviewing a light alternative:
+  the same dark indigo ground (`#07071A`), the lavender pill button with dark
+  text, DM Serif Display headlines and the Barlow wordmark. One deliberate
+  departure: surfaces sit **one step brighter** — cards and panels on
+  `#12133A` (the ramp's `--v-nav` step), fields and hover on `#1C1E52` — so
+  cards lift off the page instead of dissolving into it.
+- **Contrast is measured, not eyeballed.** Every text/ground pair clears 4.5:1;
+  the lowest is `--v2-muted` on `--v2-raise` at 5.4:1. Secondary text is
+  `--v-mist-2`, because `--v-mist` falls under 4.5:1 on raised panels.
+- **Reduced motion** collapses every v2 transition, animation and hover lift at
+  the end of `v2.css`.
+
 ---
 
 # Architecture
