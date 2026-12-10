@@ -96,8 +96,13 @@ if (found.length) {
   console.error(`    · FRONTEND_URL builds the links in verification emails`);
   console.error(`    · the API's CORS layer allows that exact origin`);
   console.error(`\n  Free it, then run again:\n`);
-  console.error(`    netstat -ano | findstr :${PORT}`);
-  console.error(`    taskkill /PID <pid> /F\n`);
+  if (process.platform === 'win32') {
+    console.error(`    netstat -ano | findstr :${PORT}`);
+    console.error(`    taskkill /PID <pid> /F\n`);
+  } else {
+    console.error(`    lsof -nP -iTCP:${PORT} -sTCP:LISTEN`);
+    console.error(`    kill <pid>\n`);
+  }
   process.exit(1);
 }
 
