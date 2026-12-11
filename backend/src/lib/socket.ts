@@ -3,6 +3,7 @@ import type { Server as HttpServer } from 'node:http';
 import { Server as IOServer, type Socket } from 'socket.io';
 
 import { env, isProd } from '../config/env';
+import { isAllowedOrigin } from '../config/origins';
 import { verifyToken } from '../utils/jwt';
 
 /**
@@ -25,8 +26,7 @@ export function initSocket(server: HttpServer): IOServer {
   io = new IOServer(server, {
     cors: {
       origin: (origin, cb) => {
-        if (!origin || origin === env.frontendUrl) return cb(null, true);
-        if (!isProd && /^http:\/\/localhost:\d+$/.test(origin)) return cb(null, true);
+        if (isAllowedOrigin(origin, env.frontendOrigins, isProd)) return cb(null, true);
         cb(new Error('Not allowed by CORS'));
       },
       credentials: true,

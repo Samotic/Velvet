@@ -3,6 +3,7 @@ import express, { type Application, type NextFunction, type Request, type Respon
 import helmet from 'helmet';
 
 import { env, isProd } from './config/env';
+import { isAllowedOrigin } from './config/origins';
 import { sanitizeRequest } from './middleware/sanitize';
 import apiRoutes from './routes';
 import { fail } from './utils/http';
@@ -17,8 +18,7 @@ function corsOrigin(
   origin: string | undefined,
   cb: (err: Error | null, allow?: boolean) => void,
 ): void {
-  if (!origin || origin === env.frontendUrl) return cb(null, true);
-  if (!isProd && /^http:\/\/localhost:\d+$/.test(origin)) return cb(null, true);
+  if (isAllowedOrigin(origin, env.frontendOrigins, isProd)) return cb(null, true);
   cb(new Error('Not allowed by CORS'));
 }
 
