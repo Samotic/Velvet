@@ -73,6 +73,10 @@ export interface ReviewReply {
   user: UserRef;
   text: string;
   createdAt: string;
+  /** Set once the author has changed the text. Older APIs omit it. */
+  editedAt?: string | null;
+  likeCount?: number;
+  likedByMe?: boolean;
 }
 
 /** A rating and a review are one document — `review` is simply empty when the
@@ -92,6 +96,12 @@ export interface Review {
   likedByMe: boolean;
   replies: ReviewReply[];
   createdAt: string;
+  /** When the text was first published — the rating's createdAt on older rows. */
+  publishedAt?: string;
+  /** Set once the text has been changed after publishing. */
+  editedAt?: string | null;
+  /** Deleted by its author, kept so the replies under it stay readable. */
+  deleted?: boolean;
 }
 
 /** The community panel on a detail screen. */

@@ -19,8 +19,12 @@ const WORD = ['', 'Not for me', 'It was ok', 'Liked it', 'Loved it', 'A favourit
  * call the old rate card made, so a rating and its review stay one record.
  * An existing rating is loaded and shown as saved, and saving again edits it.
  */
-export const RatingPanel = forwardRef<HTMLElement, { item: CatalogDetail; onSaved: () => void }>(
-  function RatingPanel({ item, onSaved }, ref) {
+export const RatingPanel = forwardRef<
+  HTMLElement,
+  /** reloadKey: bumped when the review is edited or deleted from the list below. */
+  { item: CatalogDetail; onSaved: () => void; reloadKey?: number }
+>(
+  function RatingPanel({ item, onSaved, reloadKey = 0 }, ref) {
     const toast = useToast();
     const { isAuthenticated } = useAuth();
 
@@ -37,6 +41,8 @@ export const RatingPanel = forwardRef<HTMLElement, { item: CatalogDetail; onSave
       void getMyRating(item.id, item.type)
         .then((mine) => {
           if (cancelled || !mine) return;
+          // Read back after every change; a list-side edit must not be undone
+          // by a stale copy of the text sitting in this panel.
           setValue(mine.rating);
           setText(mine.review);
           setSavedValue(mine.rating);
@@ -46,7 +52,7 @@ export const RatingPanel = forwardRef<HTMLElement, { item: CatalogDetail; onSave
       return () => {
         cancelled = true;
       };
-    }, [isAuthenticated, item.id, item.type]);
+    }, [isAuthenticated, item.id, item.type, reloadKey]);
 
     const dirty = value !== savedValue || text.trim() !== savedText.trim();
 
