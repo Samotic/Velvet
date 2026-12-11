@@ -1,5 +1,5 @@
 /**
- * "Just now", "5 min ago", "3 h ago", "2 days ago", then a date.
+ * "Just now", "5 minutes ago", "2 hours ago", "3 days ago", then a date.
  *
  * Its own helper rather than `timeAgo` in lib/format: that one is terse
  * ("5m") for dense chrome, and printed "0m" between 45 and 59 seconds. A
@@ -15,11 +15,12 @@ export function publishedAgo(iso: string | Date | null | undefined, now: Date = 
   const secs = Math.max(0, Math.floor((now.getTime() - t) / 1000));
   if (secs < 60) return 'Just now';
 
+  // Words, not unit symbols: "2 hours ago" reads as a sentence, "2 h ago" as a gap.
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 60) return mins === 1 ? '1 minute ago' : `${mins} minutes ago`;
 
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
 
   const days = Math.floor(hours / 24);
   if (days === 1) return 'Yesterday';

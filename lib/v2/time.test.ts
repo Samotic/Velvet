@@ -16,9 +16,10 @@ test('a clock slightly ahead of ours is still Just now', () => {
 });
 
 test('minutes, hours, yesterday, days', () => {
-  assert.equal(publishedAgo(ago(60_000), now), '1 min ago');
-  assert.equal(publishedAgo(ago(59 * 60_000), now), '59 min ago');
-  assert.equal(publishedAgo(ago(3 * 3_600_000), now), '3 h ago');
+  assert.equal(publishedAgo(ago(60_000), now), '1 minute ago');
+  assert.equal(publishedAgo(ago(59 * 60_000), now), '59 minutes ago');
+  assert.equal(publishedAgo(ago(3_600_000), now), '1 hour ago');
+  assert.equal(publishedAgo(ago(2 * 3_600_000), now), '2 hours ago');
   assert.equal(publishedAgo(ago(30 * 3_600_000), now), 'Yesterday');
   assert.equal(publishedAgo(ago(3 * 86_400_000), now), '3 days ago');
 });
