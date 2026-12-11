@@ -1,8 +1,12 @@
 import dotenv from 'dotenv';
 
 import { readSmtp } from './smtp';
+import { parseOrigins } from './origins';
 
 dotenv.config();
+
+/** FRONTEND_URL as a list; the first entry is canonical. See origins.ts. */
+const frontendOrigins = parseOrigins(process.env.FRONTEND_URL);
 
 /**
  * Central, typed access to environment. Kept in one place so nothing reads
@@ -22,7 +26,9 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET || 'velvet_dev_insecure_secret_change_me',
   jwtExpiresIn: '7d',
   mongoUri: process.env.MONGODB_URI ?? '',
-  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+  frontendUrl: frontendOrigins[0],
+  /** Every origin CORS and Socket.io accept: all of FRONTEND_URL. */
+  frontendOrigins,
   /**
    * This API's own public origin. Google redirects the browser back here after
    * consent, so it must match the redirect URI registered in Google Cloud
@@ -146,7 +152,7 @@ export const env = {
    * FRONTEND_URL — that one is the CORS allow-list, and the two can differ —
    * but falls back to it, so most deployments never set this.
    */
-  appUrl: (process.env.APP_URL || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, ''),
+  appUrl: (process.env.APP_URL || frontendOrigins[0]).replace(/\/+$/, ''),
 
   /** Resend — the previous transport, used only while SMTP is not ready. */
   resendApiKey: process.env.RESEND_API_KEY ?? '',

@@ -115,7 +115,7 @@ async function main() {
   server.listen(env.port, '0.0.0.0', () => {
     server.off('error', onStartupError);
     console.log(`✓ Velvet API listening on 0.0.0.0:${env.port}`);
-    console.log(`  CORS allow-origin: ${env.frontendUrl}`);
+    console.log(`  CORS allow-origin: ${env.frontendOrigins.join(', ')}`);
 
     // Every third-party integration is optional; say plainly which are live so
     // a missing key is obvious at boot rather than as a 503 hours later.
