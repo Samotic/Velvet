@@ -1,0 +1,327 @@
+/* v2 home. Every rule is scoped under .v2-theme, for the same reason as
+   v2.css: this file stays loaded after navigating to /signin. */
+
+.v2-theme .v2-home {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+  padding: 28px var(--v2-gutter) 96px;
+}
+.v2-theme .v2-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* --- hero -------------------------------------------------------------- */
+.v2-theme .v2-tonight {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 40px;
+  padding: clamp(32px, 4.5vw, 72px);
+  min-height: clamp(380px, 34vw, 520px);
+}
+.v2-theme .v2-tonight-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 680px;
+}
+.v2-theme .v2-tonight-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 14px;
+}
+.v2-theme .v2-tonight-why {
+  margin: 0;
+  color: var(--v2-on-hero-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v2-theme .v2-tonight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+.v2-theme .v2-tonight-fan {
+  position: relative;
+  height: clamp(300px, 26vw, 420px);
+}
+.v2-theme .v2-fan-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: clamp(150px, 13vw, 230px);
+  aspect-ratio: 2 / 3;
+  border-radius: var(--v2-radius-card);
+  overflow: hidden;
+  background: var(--v2-raise);
+  border: 1px solid var(--v2-line-strong);
+  box-shadow: var(--v2-shadow);
+  transition: transform var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-fan-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.v2-theme .v2-fan-0 {
+  transform: translate(-118%, -48%) rotate(-9deg);
+}
+.v2-theme .v2-fan-1 {
+  transform: translate(-50%, -53%);
+  z-index: 2;
+}
+.v2-theme .v2-fan-2 {
+  transform: translate(18%, -48%) rotate(9deg);
+}
+.v2-theme .v2-tonight:hover .v2-fan-0 {
+  transform: translate(-126%, -48%) rotate(-12deg);
+}
+.v2-theme .v2-tonight:hover .v2-fan-2 {
+  transform: translate(26%, -48%) rotate(12deg);
+}
+
+/* --- chips --------------------------------------------------------------- */
+.v2-theme .v2-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: -24px;
+}
+
+/* --- rail head ----------------------------------------------------------- */
+.v2-theme .v2-rail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.v2-theme .v2-rail-num {
+  font-family: var(--v2-font-cond);
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 1.5px;
+  color: var(--v2-accent);
+  padding-top: 10px;
+}
+.v2-theme .v2-rail-reason {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--v2-muted);
+}
+
+/* --- style (a): poster row, with the feed's reason and "Not for me" ------ */
+.v2-theme .v2-feed-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v2-theme .v2-feed-reason {
+  margin: 8px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-dismiss {
+  align-self: flex-start;
+  margin: 6px 0 0 2px;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  font: 500 12px var(--v2-font-ui);
+  letter-spacing: 0.3px;
+  color: var(--v2-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--v2-t) var(--v2-ease), color var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-feed-card:hover .v2-dismiss,
+.v2-theme .v2-feed-card:focus-within .v2-dismiss {
+  opacity: 1;
+}
+.v2-theme .v2-dismiss:hover {
+  color: var(--v2-display);
+}
+/* Touch screens have no hover, so the button would be unreachable. */
+@media (hover: none) {
+  .v2-theme .v2-dismiss {
+    opacity: 1;
+    padding: 8px 0;
+  }
+}
+
+/* --- style (b): ranked -------------------------------------------------- */
+.v2-theme .v2-ranked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.v2-theme .v2-ranked > li {
+  min-width: 0;
+}
+.v2-theme .v2-ranked-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+  transition: transform var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-ranked-card:hover {
+  transform: translateY(-6px);
+}
+.v2-theme .v2-rank {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  z-index: 0;
+  font-family: var(--v2-font-cond);
+  font-weight: 900;
+  font-size: clamp(90px, 9vw, 168px);
+  line-height: 0.82;
+  color: var(--v2-bg);
+  -webkit-text-stroke: 2px var(--v2-accent);
+  pointer-events: none;
+}
+.v2-theme .v2-ranked-poster {
+  position: relative;
+  z-index: 1;
+  margin-left: 30%;
+}
+.v2-theme .v2-ranked-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 30%;
+  min-width: 0;
+}
+
+/* --- style (c): landscape game cards ------------------------------------ */
+.v2-theme .v2-game-card {
+  display: grid;
+  grid-template-columns: minmax(110px, 38%) minmax(0, 1fr);
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+  transition: transform var(--v2-t) var(--v2-ease), border-color var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-game-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--v2-line-strong);
+}
+.v2-theme .v2-game-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  background: var(--v2-raise);
+}
+.v2-theme .v2-game-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.v2-theme .v2-game-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(14px, 1.6vw, 24px);
+  min-width: 0;
+}
+.v2-theme .v2-game-title {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.v2-theme .v2-game-genres {
+  font-size: 13px;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-game-overview {
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-weight: 300;
+  color: var(--v2-ink);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+/* --- loading -------------------------------------------------------------- */
+.v2-theme .v2-skel-poster {
+  aspect-ratio: 2 / 3;
+}
+
+/* --- the friends feed keeps its existing styling --------------------------- */
+.v2-theme .v2-legacy {
+  color: var(--ink);
+}
+
+/* --- narrow ------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .v2-theme .v2-tonight {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .v2-theme .v2-tonight-fan {
+    height: 260px;
+  }
+  .v2-theme .v2-fan-card {
+    width: 140px;
+  }
+}
+@media (max-width: 560px) {
+  .v2-theme .v2-home {
+    gap: 44px;
+    padding-top: 18px;
+  }
+  .v2-theme .v2-chips {
+    margin-top: -18px;
+  }
+  .v2-theme .v2-game-card {
+    grid-template-columns: 38% minmax(0, 1fr);
+  }
+  .v2-theme .v2-game-overview {
+    -webkit-line-clamp: 3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-theme .v2-ranked-card:hover,
+  .v2-theme .v2-game-card:hover {
+    transform: none;
+  }
+  .v2-theme .v2-tonight:hover .v2-fan-0 {
+    transform: translate(-118%, -48%) rotate(-9deg);
+  }
+  .v2-theme .v2-tonight:hover .v2-fan-2 {
+    transform: translate(18%, -48%) rotate(9deg);
+  }
+}
+
+/* --- browse grid: "Show more" ------------------------------------------ */
+.v2-theme .v2-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 28px;
+}
+
+/* The friends feed is the existing component; it numbers itself "04", which
+   no longer matches the rails above it. The heading stays, the number goes. */
+.v2-theme .v2-legacy .section-num {
+  display: none;
+}

@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
-import { HomeScreen } from '@/components/home/HomeScreen';
+import { V2Home } from '@/components/v2/home/V2Home';
 
 /**
  * Home — the discovery feed, and the app's front door.
@@ -22,7 +22,7 @@ export default function HomePage() {
   return (
     <ProtectedRoute>
       <Suspense fallback={null}>
-        <HomeScreen />
+        <V2Home />
       </Suspense>
     </ProtectedRoute>
   );
