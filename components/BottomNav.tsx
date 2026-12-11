@@ -21,6 +21,9 @@ export function BottomNav() {
   const { user } = useAuth();
 
   if (HIDDEN_ON.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return null;
+  // An open conversation is its own screen on a phone, with a Back action in
+  // its header; the bar would sit on top of the message composer.
+  if (pathname.startsWith('/messages/')) return null;
 
   return (
     <nav className="nav">

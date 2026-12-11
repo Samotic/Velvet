@@ -3,15 +3,18 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 
-import { PosterCard } from '@/components/PosterCard';
+import { V2PosterCard } from '@/components/v2/PosterCard';
+import { V2Chip } from '@/components/v2/Chip';
+import { useSavedKeys } from '@/components/v2/useSaved';
+import { keyOf } from '@/lib/v2/homeRails';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/Toast';
 import { Avatar } from '@/components/ui/Avatar';
 import { EmptyState, PosterGridSkeleton, RowsSkeleton } from '@/components/ui/States';
 import { Search as SearchIcon } from '@/components/icons';
 import type { PublicProfile } from '@/lib/authTypes';
-import { searchContent, searchPeople } from '@/lib/catalog';
-import { CONTENT_TYPES, TYPE_LABEL, type CatalogSummary, type ContentType } from '@/lib/contentTypes';
+import { browse, searchContent, searchPeople } from '@/lib/catalog';
+import type { CatalogSummary, ContentType } from '@/lib/contentTypes';
 import { compactCount } from '@/lib/format';
 import { GENRE_FILTERS } from '@/lib/homeFilters';
 import { FollowButton } from '@/components/profile/FollowButton';
@@ -20,6 +23,23 @@ type Mode = 'content' | 'people';
 
 const DEBOUNCE = 300;
 const THIS_YEAR = new Date().getFullYear();
+
+/** Minimum score, shown out of 5 like every score in the app; stored out of 10. */
+const MIN_SCORES = [
+  { value: 0, label: 'Any score' },
+  { value: 6, label: '3+ out of 5' },
+  { value: 7, label: '3.5+ out of 5' },
+  { value: 8, label: '4+ out of 5' },
+  { value: 9, label: '4.5+ out of 5' },
+];
+
+const TYPE_TABS: { id: ContentType | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'movie', label: 'Films' },
+  { id: 'series', label: 'Series' },
+  { id: 'game', label: 'Games' },
+];
+const BROWSE_FILTER = { all: undefined, movie: 'movies', series: 'series', game: 'games' } as const;
 
 export function SearchScreen() {
   const router = useRouter();
@@ -41,6 +61,21 @@ export function SearchScreen() {
   const [fromYear, setFromYear] = useState('');
   const [toYear, setToYear] = useState('');
   const [minRating, setMinRating] = useState(0);
+
+  const saved = useSavedKeys();
+
+  // With no query, Discover shows what is popular in the chosen type rather
+  // than an empty page; the filters below refine it the same way.
+  const [popular, setPopular] = useState<CatalogSummary[] | null>(null);
+  useEffect(() => {
+    if (mode !== 'content') return;
+    const c = new AbortController();
+    setPopular(null);
+    browse({ filter: BROWSE_FILTER[type], signal: c.signal }).then(setPopular, (err) => {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) setPopular([]);
+    });
+    return () => c.abort();
+  }, [mode, type]);
 
   /* --- debounced query -------------------------------------------------- */
 
@@ -97,35 +132,39 @@ export function SearchScreen() {
   // the API: the sources don't offer a combined filter across all three, so
   // narrowing the returned page keeps the behaviour consistent between TMDB
   // and IGDB results.
+  const browsing = !q.trim();
   const refined = useMemo(() => {
-    let list = content ?? [];
+    let list = (browsing ? popular : content) ?? [];
     if (genre) list = list.filter((i) => i.genres.includes(genre));
     if (fromYear) list = list.filter((i) => !i.year || Number(i.year) >= Number(fromYear));
     if (toYear) list = list.filter((i) => !i.year || Number(i.year) <= Number(toYear));
     if (minRating > 0) list = list.filter((i) => (i.score ?? 0) >= minRating);
     return list;
-  }, [content, genre, fromYear, toYear, minRating]);
+  }, [browsing, popular, content, genre, fromYear, toYear, minRating]);
 
   const term = q.trim();
 
-  return (
-    <div style={{ paddingBottom: 60 }}>
-      <div className="screen-head">
-        <h1 className="screen-title">
-          Search <em>Velvet</em>
-        </h1>
-      </div>
+  const results = browsing ? popular : content;
+  const filtersOn = Boolean(genre || fromYear || toYear || minRating);
 
-      <div className="tabs" style={{ marginTop: 22 }}>
+  return (
+    <div className="v2-discover">
+      <h1 className="v2-h1">Discover</h1>
+
+      <div className="tabs" role="tablist" aria-label="What to search" style={{ marginTop: 18 }}>
         <button
           type="button"
+          role="tab"
+          aria-selected={mode === 'content'}
           className={`tab${mode === 'content' ? ' active' : ''}`}
           onClick={() => setMode('content')}
         >
-          Films &amp; Series &amp; Games
+          Films, series &amp; games
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={mode === 'people'}
           className={`tab${mode === 'people' ? ' active' : ''}`}
           onClick={() => setMode('people')}
         >
@@ -133,137 +172,120 @@ export function SearchScreen() {
         </button>
       </div>
 
-      <div className="search-wrap">
-        <SearchIcon className="search-icon" />
+      <div className="v2-search-field">
+        <SearchIcon />
         <input
-          className="search-field"
+          className="v2-input"
           type="search"
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={mode === 'people' ? 'Search people…' : 'Search films, series and games…'}
-          aria-label={mode === 'people' ? 'Search people' : 'Search content'}
+          placeholder={mode === 'people' ? 'Search people by name or handle' : 'Search films, series and games'}
+          aria-label={mode === 'people' ? 'Search people' : 'Search films, series and games'}
         />
       </div>
 
       {mode === 'people' ? (
         <PeopleResults term={term} people={people} />
       ) : (
-        <div className="search-layout with-filters" style={{ marginTop: 26 }}>
-          <aside className="filter-side">
-            <div className="filter-block">
-              <div className="filter-label">Type</div>
-              <div className="filter-opts">
-                <button
-                  type="button"
-                  className={`chip chip-sm${type === 'all' ? ' active' : ''}`}
-                  onClick={() => setType('all')}
-                >
-                  All
-                </button>
-                {CONTENT_TYPES.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`chip chip-sm${type === t ? ' active' : ''}`}
-                    onClick={() => setType(t)}
-                  >
-                    {TYPE_LABEL[t]}
-                  </button>
-                ))}
-              </div>
-            </div>
+        <>
+          <div className="v2-type-tabs" role="group" aria-label="Type">
+            {TYPE_TABS.map((t) => (
+              <V2Chip key={t.id} pressed={type === t.id} onClick={() => setType(t.id)}>
+                {t.label}
+              </V2Chip>
+            ))}
+          </div>
 
-            <div className="filter-block">
-              <div className="filter-label">Genre</div>
-              <div className="filter-opts">
+          <div className="v2-filter-row">
+            <label>
+              <span className="v2-sr">Genre</span>
+              <select className="v2-select" value={genre ?? ''} onChange={(e) => setGenre(e.target.value || null)}>
+                <option value="">All genres</option>
                 {GENRE_FILTERS.map((g) => (
-                  <button
-                    key={g}
-                    type="button"
-                    className={`chip chip-sm${genre === g ? ' active' : ''}`}
-                    onClick={() => setGenre(genre === g ? null : g)}
-                  >
+                  <option key={g} value={g}>
                     {g}
-                  </button>
+                  </option>
                 ))}
-              </div>
-            </div>
-
-            <div className="filter-block">
-              <div className="filter-label">Year</div>
-              <div className="range-row">
-                <input
-                  className="input"
-                  type="number"
-                  placeholder="From"
-                  min={1900}
-                  max={THIS_YEAR}
-                  value={fromYear}
-                  onChange={(e) => setFromYear(e.target.value)}
-                  aria-label="From year"
-                />
-                <span style={{ color: 'var(--muted)' }}>–</span>
-                <input
-                  className="input"
-                  type="number"
-                  placeholder="To"
-                  min={1900}
-                  max={THIS_YEAR}
-                  value={toYear}
-                  onChange={(e) => setToYear(e.target.value)}
-                  aria-label="To year"
-                />
-              </div>
-            </div>
-
-            <div className="filter-block" style={{ borderBottom: 'none' }}>
-              <div className="filter-label">
-                Min rating
-                <span style={{ color: 'var(--accent-bright)', marginLeft: 8 }}>
-                  {minRating > 0 ? minRating.toFixed(1) : 'Any'}
-                </span>
-              </div>
+              </select>
+            </label>
+            <label>
+              <span className="v2-sr">Minimum score</span>
+              <select className="v2-select" value={minRating} onChange={(e) => setMinRating(Number(e.target.value))}>
+                {MIN_SCORES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="v2-year">
               <input
-                type="range"
-                min={0}
-                max={10}
-                step={0.5}
-                value={minRating}
-                onChange={(e) => setMinRating(Number(e.target.value))}
-                aria-label="Minimum rating"
+                className="v2-input"
+                type="number"
+                placeholder="From year"
+                min={1900}
+                max={THIS_YEAR}
+                value={fromYear}
+                onChange={(e) => setFromYear(e.target.value)}
+                aria-label="From year"
               />
-            </div>
-          </aside>
-
-          <div>
-            {!term ? (
-              <EmptyState
-                icon="🔍"
-                title="Find something"
-                text="Search by title — then rate it, review it, or save it for later."
+              <span aria-hidden>–</span>
+              <input
+                className="v2-input"
+                type="number"
+                placeholder="To year"
+                min={1900}
+                max={THIS_YEAR}
+                value={toYear}
+                onChange={(e) => setToYear(e.target.value)}
+                aria-label="To year"
               />
-            ) : content === null ? (
-              <PosterGridSkeleton count={12} />
-            ) : refined.length === 0 ? (
-              <EmptyState
-                icon="🎞"
-                title="No matches"
-                text={
-                  content.length > 0
-                    ? 'Nothing survived your filters — try loosening the genre, year or rating.'
-                    : `Nothing came back for “${term}”. Try a different spelling.`
-                }
-              />
-            ) : (
-              <div className="rail">
-                {refined.map((item) => (
-                  <PosterCard key={`${item.type}-${item.id}`} item={item} />
-                ))}
-              </div>
+            </span>
+            {filtersOn && (
+              <button
+                type="button"
+                className="v2-link-btn"
+                onClick={() => {
+                  setGenre(null);
+                  setFromYear('');
+                  setToYear('');
+                  setMinRating(0);
+                }}
+              >
+                Clear filters
+              </button>
             )}
           </div>
-        </div>
+
+          <h2 className="v2-discover-label">
+            {browsing ? 'Popular right now' : results === null ? 'Searching…' : `Results for “${term}”`}
+          </h2>
+
+          {results === null ? (
+            <PosterGridSkeleton count={12} />
+          ) : refined.length === 0 ? (
+            <EmptyState
+              icon="🎞"
+              title="No matches"
+              text={
+                results.length > 0
+                  ? 'Nothing survived your filters. Try loosening the genre, year or score.'
+                  : `Nothing came back for “${term}”. Try a different spelling.`
+              }
+            />
+          ) : (
+            <div className="rail">
+              {refined.map((item) => (
+                <V2PosterCard
+                  key={`${item.type}-${item.id}`}
+                  item={item}
+                  saved={saved.has(keyOf(item.type, item.id))}
+                />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

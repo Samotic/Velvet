@@ -212,6 +212,70 @@ menu.
 Movies / Series / Games have no routes — they set `?filter=` on the home
 screen, the same state the tab row drives, so nav and tabs always agree.
 
+## v2 — the redesign scope (branch `redesign-light`)
+
+A second design system lives beside the one above, in `components/v2/`, and
+every screen now runs on it: the app behind the nav through `<V2Theme>`, and
+the `(auth)` screens through `.v2-auth`.
+
+**The sign-in screens change colour only — never layout, fields or flow.**
+`/signin`, `/signup`, `/forgot-password`, `/reset-password`, `/verify-email`
+and `/auth/callback` take the warm palette from `components/v2/auth.css`,
+applied by the `v2-auth` class on the `(auth)` layout's `<main>`. That file
+restates the old tokens at that element and restyles the shared form pieces
+(fields, the red button, links, the error box); it does not restate fonts,
+spacing or the gutter, and it must not start to. The Google button stays white
+with Google's mark. Their markup, `lib/auth*.ts`, `lib/session*.ts`,
+`AuthProvider`, `GoogleButton` and `middleware.ts` are behaviour, and a
+redesign does not touch them. When this was done every element's box and font
+was measured with the class on and off at 1440 and 390px: none moved.
+
+- **Every v2 rule is scoped under `.v2-theme`**, tokens included: no `:root`,
+  no `html`/`body`, no bare element selectors. The App Router keeps a page's
+  stylesheet loaded after client-side navigation, so signing out of a v2 page
+  lands on `/signin` with `v2.css` still in the document. That was tested:
+  `/signin`'s computed styles stay identical, because nothing in the file can
+  match outside the wrapper.
+- **`<V2Theme>` is the wrapper.** `AppShell` puts it around every `(app)`
+  route, the onboarding layout wraps onboarding in it, and `not-found` /
+  `error` use it too. It loads `v2.css` and then `legacy.css`.
+- **Tokens are `--v2-*`** and v2 components read nothing else, so a palette is
+  a token block, not a component change.
+- **The token bridge re-skins the older screens.** Inside `.v2-theme`, `v2.css`
+  restates the old `--v-*` tokens, their aliases (`--bg`, `--accent`, `--ink`…),
+  the `--chat-*` set, `--nav-h`, `--col`, `--gutter` and the display/condensed
+  font variables in warm values. They have to be restated **at the wrapper**:
+  a custom property resolves where it is declared, so redefining `--v-*` alone
+  leaves every alias still pointing at the `:root` indigo. `legacy.css` then
+  overrides the handful of old classes whose shape (not just colour) had to
+  change: condensed caps titles, glows, the shine on cards, chips, tabs, toast.
+- **Shared pieces:** `V2Nav` (slim charcoal header: wordmark, Home / Discover /
+  AI Advisor / Messages with a red underline on the current one; bell,
+  **the one watchlist entry** and the account menu on the right; links move to
+  `BottomNav` below 900px), `V2Button` / `V2ButtonLink` (`primary` red fill,
+  `ghost` red outline, `quiet`), `V2Chip` (`aria-pressed` is the selected
+  state, shown by tint, border *and* a ✓), `V2PosterCard`, `V2TypeTag`,
+  `V2Rating`, `useSavedKeys` (one saved state for Home, Discover and title
+  pages), `.v2-skeleton`, `.v2-state` (404 and error pages).
+- **The palette is warm cinema**, from the approved mockup: ivory page
+  `#EFE4DA`, card and field surface `#F5ECE5`, brown-charcoal header
+  `#342829`, text `#2B2221` / `#665653`, border `#DAC8BF`, selected tint
+  `#F0DDD8`, and **one** theatre-seat red `#A33C37` (hover `#882F2B`) for the
+  primary button, the current-page underline, selected filters and stars.
+  Imagery carries every other colour. No full red panels, no gradients, no
+  glows, no heavy shadows.
+- **A score always says whose it is.** Catalogue scores (TMDB for films and
+  series, IGDB for games) arrive out of 10 and render out of 5 through
+  `lib/v2/score.ts`, followed by a `TMDB` / `IGDB` tag. The Velvet community
+  average is labelled "Community score", and the user's own rating sits in its
+  own "Your rating" panel. Three numbers, never confusable.
+- **Contrast is measured, not eyeballed.** Every text/ground pair clears 4.5:1:
+  secondary text on the page 5.6:1, on the raised tint 5.1:1; red on the page
+  5.2:1, on the selected tint 4.9:1 (the lowest); white on red 6.4:1; the
+  header's muted links 7.8:1.
+- **Reduced motion** collapses every v2 transition, animation and hover lift at
+  the end of `v2.css`.
+
 ---
 
 # Architecture

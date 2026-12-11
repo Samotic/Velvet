@@ -1,11 +1,11 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { Suspense } from 'react';
 
 import { VerifyBanner } from './auth/VerifyBanner';
 import { BottomNav } from './BottomNav';
-import { TopNav } from './TopNav';
+import { V2Nav } from './v2/V2Nav';
+import { V2Theme } from './v2/V2Theme';
 
 /**
  * Routes that manage their own scrolling and drop the page gutter entirely:
@@ -20,12 +20,13 @@ const matches = (routes: string[], pathname: string) =>
 /**
  * The application shell, for the `(app)` route group only.
  *
- * It no longer decides whether to render chrome — the route groups do that. A
- * screen with no nav belongs in `(auth)`, whose layout renders nothing at all.
- * This used to carry a `BARE_ROUTES` list that had to be kept in step by hand;
- * moving the nav into `(app)/layout.tsx` made the list unnecessary, which is a
- * whole class of "why is the nav showing on sign-in" bug that can no longer
- * happen.
+ * Every screen behind sign-in renders inside <V2Theme>: the slim header
+ * (V2Nav) on top and, on phones, the existing bottom navigation. Screens that
+ * predate v2 pick up the warm palette through the token bridge in v2.css.
+ *
+ * It does not decide whether to render chrome; the route groups do that. A
+ * screen with no nav belongs in `(auth)`, whose layout renders nothing at all,
+ * so the nav cannot leak onto a sign-in page.
  *
  * A client component only because it needs the current pathname; the
  * server-rendered page tree passes straight through as children.
@@ -35,16 +36,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const flush = matches(FLUSH_ROUTES, pathname);
 
   return (
-    <>
-      {/* TopNav reads the `filter` query param, so it needs a Suspense boundary. */}
-      <Suspense fallback={<div className="topnav" />}>
-        <TopNav />
-      </Suspense>
-      <main className={`app-main${flush ? ' flush' : ''}`}>
+    <V2Theme>
+      <V2Nav />
+      <main className={`v2-main${flush ? ' v2-main--flush' : ''}`}>
         <VerifyBanner />
-        <div className="app-content">{children}</div>
+        {children}
       </main>
       <BottomNav />
-    </>
+    </V2Theme>
   );
 }

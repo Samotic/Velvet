@@ -7,9 +7,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { useToast } from '@/components/Toast';
-import { useRipple } from '@/components/ui/Ripple';
 import { EmptyState, PosterGridSkeleton } from '@/components/ui/States';
-import { Check, Close, Filter, StarFilled } from '@/components/icons';
+import { Close, Filter, StarFilled } from '@/components/icons';
+import { V2Button } from '@/components/v2/Button';
+import { ProgressDialog } from '@/components/v2/watchlist/ProgressDialog';
+import '@/components/v2/watchlist/watchlist.css';
 import {
   hrefFor,
   TYPE_LABEL,
@@ -18,7 +20,14 @@ import {
   type WatchlistItem,
   type WatchStatus,
 } from '@/lib/contentTypes';
-import { getWatchlist, onLibraryChange, removeFromWatchlist, updateWatchlistItem } from '@/lib/ratings';
+import {
+  getWatchlist,
+  onLibraryChange,
+  removeFromWatchlist,
+  updateWatchlistItem,
+  type WatchlistPatch,
+} from '@/lib/ratings';
+import { progressFraction, progressSummary, startLabel } from '@/lib/v2/progress';
 
 type SortKey = 'added' | 'title' | 'rating' | 'year';
 
@@ -28,6 +37,8 @@ const SORTS: { id: SortKey; label: string }[] = [
   { id: 'rating', label: 'Rating' },
   { id: 'year', label: 'Year' },
 ];
+
+const TYPE_FILTER_LABEL: Record<ContentType, string> = { movie: 'Films', series: 'Series', game: 'Games' };
 
 export default function WatchlistPage() {
   return (
@@ -39,12 +50,12 @@ export default function WatchlistPage() {
 
 function Watchlist() {
   const toast = useToast();
-  const ripple = useRipple();
 
   const [items, setItems] = useState<WatchlistItem[] | null>(null);
   const [tab, setTab] = useState<WatchStatus>('want');
   const [typeFilter, setTypeFilter] = useState<ContentType | 'all'>('all');
   const [sort, setSort] = useState<SortKey>('added');
+  const [editing, setEditing] = useState<WatchlistItem | null>(null);
 
   const load = useCallback(() => {
     getWatchlist()
@@ -92,19 +103,22 @@ function Watchlist() {
     }
   }
 
-  async function markWatched(item: WatchlistItem) {
+  /**
+   * One optimistic write for every progress change: the card moves at once,
+   * and on failure it moves back and says so. The server's answer replaces the
+   * optimistic row, so derived values (the film percentage) come from it.
+   * Ratings live elsewhere, so none of this can touch a rating or review.
+   */
+  async function update(item: WatchlistItem, patch: WatchlistPatch, done: string, rethrow = false) {
     const snapshot = items;
-    setItems(
-      (prev) =>
-        prev?.map((i) =>
-          i.id === item.id ? { ...i, status: 'finished' as WatchStatus, progressPercent: 100 } : i,
-        ) ?? prev,
-    );
+    setItems((prev) => prev?.map((i) => (i.id === item.id ? { ...i, ...patch } : i)) ?? prev);
     try {
-      await updateWatchlistItem(item.id, { status: 'finished', progressPercent: 100 });
-      toast('Marked as watched');
-    } catch {
+      const saved = await updateWatchlistItem(item.id, patch);
+      setItems((prev) => prev?.map((i) => (i.id === item.id ? { ...i, ...saved, myRating: i.myRating } : i)) ?? prev);
+      toast(done);
+    } catch (err) {
       setItems(snapshot ?? null);
+      if (rethrow) throw err;
       toast.bad('Could not update that');
     }
   }
@@ -117,7 +131,7 @@ function Watchlist() {
         <h1 className="screen-title">
           Your <em>watchlist</em>
         </h1>
-        <p className="screen-sub">Everything you meant to get to, in one place.</p>
+        <p className="screen-sub">What you've saved, what you're partway through, and what you've finished.</p>
       </div>
 
       <div className="tabs" style={{ marginTop: 28 }}>
@@ -150,7 +164,7 @@ function Watchlist() {
               className={`chip chip-sm${typeFilter === t ? ' active' : ''}`}
               onClick={() => setTypeFilter(t)}
             >
-              {TYPE_LABEL[t]}s only
+              {TYPE_FILTER_LABEL[t]}
             </button>
           ))}
         </div>
@@ -182,10 +196,10 @@ function Watchlist() {
             tab === 'want'
               ? 'Save something from anywhere in Velvet and it lands here.'
               : tab === 'watching'
-                ? 'Start something from your list and track how far you are.'
-                : 'Mark something as watched and it moves here.'
+                ? 'Start something from Saved and keep track of how far you are.'
+                : 'Mark something as finished and it moves here.'
           }
-          action={{ label: 'Discover something', href: '/' }}
+          action={{ label: 'Discover something', href: '/search' }}
         />
       ) : (
         <div className="rail rail-5">
@@ -206,9 +220,10 @@ function Watchlist() {
                 <div className="poster-type">{TYPE_LABEL[item.contentType]}</div>
 
                 {item.myRating != null && (
-                  <div className="poster-score">
-                    <StarFilled size={11} />
-                    {item.myRating}
+                  <div className="poster-score" aria-label={`Your rating: ${item.myRating} out of 5`}>
+                    <span aria-hidden>You</span>
+                    <StarFilled size={11} aria-hidden />
+                    <span aria-hidden>{item.myRating}</span>
                   </div>
                 )}
               </Link>
@@ -225,34 +240,83 @@ function Watchlist() {
               <div className="poster-title">{item.contentTitle}</div>
               {item.year && <div className="poster-year">{item.year}</div>}
 
-              {item.status === 'watching' && (
-                <div
-                  className="poster-progress"
-                  role="progressbar"
-                  aria-valuenow={item.progressPercent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <i style={{ width: `${item.progressPercent}%` }} />
-                </div>
-              )}
+              <ProgressLine item={item} />
 
-              {item.status === 'want' && (
-                <button
-                  type="button"
-                  className="btn-outline ripple-host"
-                  style={{ width: '100%', marginTop: 10, fontSize: 12.5, padding: '8px 12px' }}
-                  onClick={(e) => {
-                    ripple(e);
-                    void markWatched(item);
-                  }}
-                >
-                  <Check />
-                  Mark as watched
-                </button>
-              )}
+              <div className="v2-wl-actions">
+                {item.status === 'want' && (
+                  <V2Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      void update(item, { status: 'watching' }, `Moved ${item.contentTitle} to In progress`)
+                    }
+                  >
+                    {startLabel(item.contentType)}
+                  </V2Button>
+                )}
+                {item.status === 'watching' && (
+                  <>
+                    <V2Button variant="ghost" size="sm" onClick={() => setEditing(item)}>
+                      Update progress
+                    </V2Button>
+                    <V2Button
+                      variant="quiet"
+                      size="sm"
+                      onClick={() => void update(item, { status: 'finished' }, `Marked ${item.contentTitle} as finished`)}
+                    >
+                      Mark as finished
+                    </V2Button>
+                  </>
+                )}
+                {item.status === 'finished' && (
+                  <>
+                    <V2Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void update(item, { status: 'watching' }, `Reopened ${item.contentTitle}`)}
+                    >
+                      Reopen
+                    </V2Button>
+                    <V2Button variant="quiet" size="sm" onClick={() => setEditing(item)}>
+                      Edit progress
+                    </V2Button>
+                  </>
+                )}
+              </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {editing && (
+        <ProgressDialog
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSave={(patch) => update(editing, patch, 'Progress saved', true)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The one-line summary under a card, with a bar when there is an honest fraction. */
+function ProgressLine({ item }: { item: WatchlistItem }) {
+  const summary = progressSummary(item);
+  const fraction = progressFraction(item);
+  if (!summary) return null;
+  return (
+    <div className="v2-wl-progress">
+      <p className="v2-wl-summary">{summary}</p>
+      {fraction != null && (
+        <div
+          className="v2-wl-bar"
+          role="progressbar"
+          aria-label={`${item.contentTitle} progress`}
+          aria-valuenow={fraction}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <i style={{ width: `${fraction}%` }} />
         </div>
       )}
     </div>

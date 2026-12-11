@@ -11,3 +11,7 @@ next-env.d.ts
 *.tsbuildinfo
 .DS_Store
 npm-debug.log*
+
+# A production connection string kept as a file for one-off scripts
+# (scripts/verify-user.js --uri-file). Never a source file.
+velvet-prod-uri.txt

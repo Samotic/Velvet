@@ -108,8 +108,8 @@ export const WATCH_STATUSES = ['want', 'watching', 'finished'] as const;
 export type WatchStatus = (typeof WATCH_STATUSES)[number];
 
 export const WATCH_STATUS_LABEL: Record<WatchStatus, string> = {
-  want: 'Want to Watch',
-  watching: 'Currently Watching',
+  want: 'Saved',
+  watching: 'In progress',
   finished: 'Finished',
 };
 
@@ -122,6 +122,15 @@ export interface WatchlistItem {
   year: string | null;
   status: WatchStatus;
   progressPercent: number;
+  /**
+   * Optional progress, typed by what the title is. null = not recorded, which
+   * is not the same as 0. Mirrors backend services/watchProgress.ts.
+   */
+  progressMinutes?: number | null; // film: minute reached
+  runtimeMinutes?: number | null; // film: length, when known
+  progressSeason?: number | null; // series: last season reached
+  progressEpisode?: number | null; // series: last episode completed
+  playedMinutes?: number | null; // game: total time played
   /** The user's own rating, when they've left one. */
   myRating?: number | null;
   createdAt: string;

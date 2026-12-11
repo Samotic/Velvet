@@ -32,7 +32,7 @@ export const PRIMARY_NAV: NavItem[] = [
  *  desktop nav reaches through the avatar menu instead. */
 export const MOBILE_NAV: NavItem[] = [
   { href: '/', label: 'Home', Icon: Home },
-  { href: '/search', label: 'Search', Icon: Search },
+  { href: '/search', label: 'Discover', Icon: Search },
   { href: '/ai', label: 'AI', Icon: Sparkle },
   { href: '/messages', label: 'Chats', Icon: MessageIcon },
   { href: '/profile', label: 'You', Icon: Profile },

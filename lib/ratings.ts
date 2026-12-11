@@ -242,10 +242,18 @@ export async function addToWatchlist(input: WatchlistInput): Promise<WatchlistIt
   return item;
 }
 
-export async function updateWatchlistItem(
-  id: string,
-  patch: { status?: WatchStatus; progressPercent?: number },
-): Promise<WatchlistItem> {
+/** What a progress update may send. null clears a field; omitted leaves it. */
+export interface WatchlistPatch {
+  status?: WatchStatus;
+  progressPercent?: number;
+  progressMinutes?: number | null;
+  runtimeMinutes?: number | null;
+  progressSeason?: number | null;
+  progressEpisode?: number | null;
+  playedMinutes?: number | null;
+}
+
+export async function updateWatchlistItem(id: string, patch: WatchlistPatch): Promise<WatchlistItem> {
   const { item } = await api.put<{ item: WatchlistItem }>(`/api/watchlist/${id}`, patch);
   announce();
   return item;

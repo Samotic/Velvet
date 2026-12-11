@@ -36,10 +36,44 @@ const barlow = Barlow_Condensed({
   display: 'swap',
 });
 
+/**
+ * The site's own origin, for absolute URLs in metadata.
+ *
+ * Open Graph images must be absolute: a crawler fetching a share card has no
+ * page to resolve `/opengraph-image.png` against. With `metadataBase` set, Next
+ * makes the file-convention images below absolute on its own.
+ *
+ * Set `NEXT_PUBLIC_SITE_URL` in Vercel to the deployed origin; the fallback is
+ * only right for this project's own domain.
+ */
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://velvetapp.app';
+
+/*
+ * The icons themselves are not listed here. Next 14 picks them up from the
+ * file names in this directory — `favicon.ico`, `icon.png`, `apple-icon.png`
+ * and `opengraph-image.png` — and emits the <link> and <meta> tags, hashed and
+ * with their size and type filled in. Naming them again in `icons` would be a
+ * second source of truth that can disagree with the files.
+ */
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: 'Velvet — Rate what you watch',
   description:
     'Velvet is a movie rating app: discover films, rate them, write reviews, and track what you watch.',
+  openGraph: {
+    type: 'website',
+    siteName: 'Velvet',
+    title: 'Velvet — Rate what you watch',
+    description:
+      'Velvet is a movie rating app: discover films, rate them, write reviews, and track what you watch.',
+    url: '/',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Velvet — Rate what you watch',
+    description:
+      'Velvet is a movie rating app: discover films, rate them, write reviews, and track what you watch.',
+  },
 };
 
 export const viewport: Viewport = {

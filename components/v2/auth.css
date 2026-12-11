@@ -1,0 +1,190 @@
+/* ===========================================================================
+   VELVET v2 — the warm palette on the (auth) screens: colour and forms only
+   ---------------------------------------------------------------------------
+   Sign-in, sign-up, password recovery, email verification and the Google
+   callback keep their layout, fields, fonts and behaviour exactly. What moves
+   is colour and the shared form styling, so they read as the same product as
+   the warm screens behind the nav.
+
+   It works the way the v2 bridge does: the old --v-* tokens and their aliases
+   are restated at `.v2-auth` (the <main> of the (auth) layout), so every
+   existing rule in globals.css picks up the warm values without being edited.
+   Fonts, spacing and the gutter are deliberately NOT restated here.
+
+   Everything is scoped under `.v2-auth`; nothing targets :root or a bare
+   element.
+
+   Kept as they are, on purpose:
+   - The Google button stays white with Google's own mark: their branding
+     requires it, and a recoloured Google button reads as phishing.
+   - The poster wall beside the form keeps its artwork; its veil turns from
+     indigo to the header's brown-charcoal, so the wordmark and tagline stay
+     readable over posters.
+
+   Contrast, measured (WCAG 2.x):
+     text #2B2221 on card #F5ECE5 ......... 13.2:1
+     muted #665653 on card ................. 6.0:1   on page 5.6:1
+     red link #A33C37 on card .............. 5.5:1   hover #882F2B 7.2:1
+     white on red button ................... 6.4:1
+     danger #8F2420 on its 8% wash ......... 6.6:1
+     aside text #F3EAE3 on charcoal ....... 11.9:1   tagline italic #E6B3AB 7.6:1
+   =========================================================================== */
+
+.v2-auth {
+  --v-ink: #efe4da;
+  --v-surface: #f5ece5;
+  --v-nav: #342829;
+  --v-raise: #e8d9ce;
+  --v-sunk: #e6d6ca;
+  --v-accent: #a33c37;
+  --v-accent-hi: #882f2b;
+  --v-accent-mid: #a33c37;
+  --v-accent-dim: #dac8bf;
+  --v-on-accent: #ffffff;
+  --v-text: #2b2221;
+  --v-display: #2b2221;
+  --v-mist: #665653;
+  --v-mist-2: #665653;
+  --v-faint: #7a6a66;
+  --v-line: #dac8bf;
+  --v-line-solid: #dac8bf;
+  --v-success: #2f6f4f;
+  --v-warning: #7a5200;
+  --v-danger: #8f2420;
+  --v-ink-rgb: 239, 228, 218;
+  --v-surface-rgb: 245, 236, 229;
+  --v-sunk-rgb: 230, 214, 202;
+  --v-raise-rgb: 232, 217, 206;
+  --v-accent-rgb: 163, 60, 55;
+  --v-accent-hi-rgb: 43, 34, 33;
+  --v-text-rgb: 43, 34, 33;
+  --v-danger-rgb: 143, 36, 32;
+
+  --bg: #efe4da;
+  --bg-raise: #f5ece5;
+  --bg-sunk: #e6d6ca;
+  --bg-input: #fffaf6;
+  --accent: #a33c37;
+  --accent-bright: #a33c37;
+  --accent-light: #882f2b;
+  --accent-pale: #2b2221;
+  --accent-deep: #dac8bf;
+  --white: #2b2221;
+  --cream: #2b2221;
+  --display: #2b2221;
+  --ink: #2b2221;
+  --muted: #665653;
+  --muted-2: #665653;
+  --on-accent: #ffffff;
+  --line: #dac8bf;
+  --line-soft: #dac8bf;
+  --line-strong: #c9b3a8;
+  --line-accent: #a33c37;
+  --card: #f5ece5;
+  --card-hover: #e8d9ce;
+  --ok: #2f6f4f;
+  --bad: #8f2420;
+  --warn: #7a5200;
+
+  color: #2b2221;
+}
+
+/* --- no glow, no heavy shadow ------------------------------------------------ */
+.v2-auth .auth-screen::before {
+  display: none;
+}
+.v2-auth .auth-card,
+.v2-auth .auth-panel-inner {
+  box-shadow: 0 1px 2px rgba(43, 34, 33, 0.06), 0 12px 32px -20px rgba(43, 34, 33, 0.35);
+}
+
+/* --- the artwork side: brown-charcoal veil, light type ----------------------- */
+.v2-auth .auth-aside {
+  --v-ink-rgb: 52, 40, 41;
+  --display: #f3eae3;
+  --accent: #d98a80;
+  --accent-light: #e6b3ab;
+  background: #2a2021;
+  border-right-color: #dac8bf;
+}
+
+/* --- shared form styling ------------------------------------------------------ */
+.v2-auth .field-label {
+  color: #4f4240;
+}
+.v2-auth .input {
+  border-color: #c9b3a8;
+}
+.v2-auth .input:hover {
+  border-color: #a8938a;
+}
+.v2-auth .input:focus {
+  border-color: #a33c37;
+  outline: 2px solid rgba(163, 60, 55, 0.35);
+  outline-offset: 1px;
+}
+.v2-auth .input:-webkit-autofill,
+.v2-auth .input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #2b2221;
+  -webkit-box-shadow: 0 0 0 1000px #fffaf6 inset;
+  caret-color: #2b2221;
+}
+.v2-auth .input-action:hover {
+  color: #a33c37;
+}
+
+.v2-auth .btn-fill {
+  background: #a33c37;
+  border-color: #a33c37;
+  color: #ffffff;
+}
+.v2-auth .btn-fill:hover {
+  filter: none;
+  background: #882f2b;
+  border-color: #882f2b;
+}
+.v2-auth .btn-fill:disabled {
+  background: #a33c37;
+  border-color: #a33c37;
+  color: #ffffff;
+}
+.v2-auth .btn-fill .spinner {
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+}
+
+.v2-auth .auth-alt a,
+.v2-auth .field-label-link {
+  color: #a33c37;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.v2-auth .auth-alt a:hover,
+.v2-auth .field-label-link:hover {
+  color: #882f2b;
+}
+
+.v2-auth .form-error {
+  background: rgba(143, 36, 32, 0.08);
+  border-color: rgba(143, 36, 32, 0.4);
+  color: #8f2420;
+}
+
+/* Google's button keeps its white face; on ivory it needs an edge to sit on. */
+.v2-auth .btn-google {
+  border-color: #c9b3a8;
+}
+.v2-auth .btn-google:hover {
+  box-shadow: 0 4px 14px -8px rgba(43, 34, 33, 0.4);
+}
+
+.v2-auth :focus-visible {
+  outline-color: #a33c37;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-auth .btn-google:hover {
+    transform: none;
+  }
+}

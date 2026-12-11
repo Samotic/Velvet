@@ -6,9 +6,33 @@ watchlists, follows and direct messages live on the server; recommendations come
 from a collaborative-filtering pipeline over real ratings, and a Gemini-backed
 advisor answers questions in prose.
 
-The design system — monochrome indigo, three typefaces, the motion rules — is
-specified in [CLAUDE.md](CLAUDE.md), with `app/globals.css` as the source of
-truth for tokens.
+**Live:** [velvet-pi-fawn.vercel.app](https://velvet-pi-fawn.vercel.app) — the
+Next.js app on Vercel, with the API on Railway. Both deploy from `main`.
+
+## Design
+
+Velvet uses a warm, golden-hour cinema look: ivory surfaces (`#EFE4DA` page,
+`#F5ECE5` cards and fields), a slim brown-charcoal header (`#342829`) with the
+Velvet mark beside the wordmark, dark warm text, and one theatre-seat red
+(`#A33C37`) kept for the primary action in each section, the current page,
+selected filters and stars. Posters and backdrops carry every other colour.
+
+- **Every screen shares it.** Screens behind the header are wrapped in
+  `<V2Theme>` (`components/v2/`); the sign-in, sign-up, verification and
+  password screens take the same palette through `components/v2/auth.css`,
+  which changes colour and form styling only, never their layout or flow.
+- **Tokens are `--v2-*`** in `components/v2/v2.css`. Older components still
+  read the original `--v-*` names from `app/globals.css`; inside the v2 scope
+  those are restated in warm values, so they re-skin without being rewritten.
+- **A score always says whose it is.** Catalogue scores show out of 5 with a
+  `TMDB` or `IGDB` tag, the Velvet average is the "Community score", and your
+  own rating sits in its own "Your rating" panel.
+- **Desktop first, phones fully supported.** Content runs to a 1,720px column
+  (one container for the header, Home and every page); below 900px the
+  section links move to a bottom bar.
+- **Contrast is measured:** every text/background pair clears WCAG AA (4.5:1).
+
+The full rules, and the reasoning behind them, are in [CLAUDE.md](CLAUDE.md).
 
 ## Stack
 
@@ -23,14 +47,16 @@ Helmet, `express-rate-limit`, Cloudinary, Nodemailer with a Resend fallback, and
 flag). Node 22–24, TypeScript throughout, run in development with `tsx`.
 
 **Tests** — unit tests on `node:test` for the pure parts (similarity,
-prediction, validation, email shaping, templates, device parsing, Cloudinary
-helpers), plus the verify scripts in `backend/package.json`: `npm run verify`
+prediction, validation, watchlist progress, email shaping, templates, device
+parsing, Cloudinary helpers, and on the frontend score and progress
+formatting), plus the verify scripts in `backend/package.json`: `npm run verify`
 and 17 `verify:*` scripts. Most drive the real Express app over HTTP — and over
 sockets where messaging needs them — against an in-memory MongoDB, and
 `verify:indexes` drives the index-creation script the same way. Two are not
 self-contained tests: `verify:ai` calls the real model and costs money, and
 `verify:account` marks accounts verified in whatever database `.env` points at.
-There are no frontend tests and no CI configuration.
+The frontend's unit tests run with `npm test` at the root. There is no CI
+configuration.
 
 ## What exists
 
@@ -57,11 +83,45 @@ There are no frontend tests and no CI configuration.
 TMDB for films and series, IGDB for games, mapped server-side into one shape so
 no component branches on the source. Trending, search and detail for all three.
 
-### Ratings, reviews, watchlist
-Ratings are per `(type, id)` and unique per user. Reviews carry likes and
-replies, and are filtered by author visibility — a private account's review is
-not served to someone who does not follow them. The watchlist supports
-want/watching/finished.
+### Ratings and reviews
+Ratings are per `(type, id)` and unique per user, on a 1–5 scale; a title page
+offers Rate and Save side by side and an inline "Your rating" panel with an
+optional review. Reviews carry likes and replies, and are filtered by author
+visibility — a private account's review is not served to someone who does not
+follow them.
+
+### Watchlist: Saved, In progress, Finished
+The watchlist is a simple progress tracker with three tabs, each filterable by
+Films, Series or Games:
+
+- **Saved** — everything you've bookmarked. Films and series offer
+  **Start watching**, games **Start playing**; starting moves a title to In
+  progress without asking for a number.
+- **In progress** — **Update progress** records how far you are, and
+  **Mark as finished** moves it on. Each card shows a one-line summary, with a
+  bar when there is a real fraction to draw.
+- **Finished** — **Reopen** brings a title back with its progress intact, and
+  **Edit progress** corrects the numbers without reopening.
+
+What progress means depends on the title, and every field is optional — clear
+one and it is removed:
+
+| Type | You record | The card shows |
+| --- | --- | --- |
+| Film | the minute you reached | "45 of 109 min", using the catalogue runtime when it is known; "At 45 min" when it is not |
+| Series | the last season and episode you finished, entered by hand | "Season 2, episode 1" |
+| Game | total time played, in hours and minutes | "Played 12 h 30 min" |
+
+Progress is stored on your account (`WatchlistItem`), so it survives a reload
+and appears on your other devices. Ratings and reviews live in a separate
+collection, so starting, finishing, reopening or correcting a title never
+touches them. The rules — which fields fit which type, that a film minute
+cannot pass its runtime, that finishing sets 100% — live in one place,
+`backend/src/services/watchProgress.ts`, and the API refuses a number that does
+not fit the title rather than dropping it. The stored statuses are unchanged
+(`want`, `watching`, `finished`), so titles saved before the tracker existed
+land in the matching tab, and an older in-progress title keeps its percentage
+("About 40% through").
 
 ### Follows
 **Every follow is a request**, on public and private accounts alike;
@@ -159,9 +219,11 @@ app/
     page.tsx               home
     movie|series|game/[id] one detail screen, three types
     ai/ messages/ notifications/ profile/ search/ settings/ watchlist/
-components/                AppShell, TopNav, BottomNav, plus ai/ auth/ detail/
-                           home/ messages/ notifications/ onboarding/ profile/
+components/                AppShell, BottomNav, plus ai/ auth/ detail/ home/
+                           messages/ notifications/ onboarding/ profile/
                            search/ ui/
+  v2/                      the current design: tokens, header, buttons, cards,
+                           Home, title pages, watchlist progress, auth palette
 lib/                       api client, socket, auth, catalog, ratings,
                            messages, users, notifications, feed, formatting
 backend/
@@ -172,7 +234,7 @@ backend/
                            notifications, feed, activity, ai, email
     models/                16 Mongoose models
     services/              tmdb, igdb, cloudinary, email, social, visibility,
-                           rateLimit, stats, conversationPreview
+                           rateLimit, stats, conversationPreview, watchProgress
     lib/ai/                provider interface, Gemini, prompt, clock
     lib/cf/                similarity, neighbours, candidates, prediction,
                            popularity, seeding
@@ -182,7 +244,13 @@ backend/
 ## Running it
 
 You need Node 22–24 and a MongoDB (local or Atlas). Transactions need a replica
-set; against a standalone `mongod`, set `SUPPORTS_TRANSACTIONS=false`.
+set; against a standalone `mongod`, set `SUPPORTS_TRANSACTIONS=false`. On a Mac,
+[MAC_SETUP.md](MAC_SETUP.md) has the exact steps, including a throwaway local
+database.
+
+**Point `MONGODB_URI` at a development database, never production.** Outside
+production the API builds indexes on start, so a dev server aimed at the live
+cluster writes to it.
 
 ```bash
 # API
@@ -210,9 +278,17 @@ database: they only apply to an existing database created before the
 conversation pair key, and bring its data and indexes up to date. See
 [DEPLOY.md](DEPLOY.md) for the deployment itself.
 
+**When a change spans both services, the API goes live first.** Vercel and
+Railway both deploy on every push to `main`, and the API takes longer, so a
+frontend that sends fields an older API does not know will be live before the
+API that stores them — and Mongoose drops unknown fields without an error. Land
+the backend change on `main` on its own, wait for Railway to report it healthy,
+then merge the frontend.
+
 ```bash
 npm run typecheck                  # both packages have one
-cd backend && npm test             # unit tests
+npm test                           # frontend unit tests, from the repo root
+cd backend && npm test             # API unit tests
 cd backend && npm run verify       # auth end to end, in-memory MongoDB
 cd backend && npm run verify:email # SMTP against a fake local server
 ```
@@ -266,5 +342,7 @@ backend arrived; the rest have accumulated since.
   history and host access logs keep. A one-time exchange code is the intended
   fix.
 - **The recommendation jobs are not scheduled** by anything in the API.
-- **No frontend tests, and no CI.**
-- **Velvet has not been deployed.** DEPLOY.md is a plan, not a record.
+- **No CI**, and no end-to-end tests of the frontend; its unit tests cover
+  the pure formatting only.
+- **Progress is edited on the watchlist only.** A title page's Save adds to
+  Saved; it does not show or change progress.

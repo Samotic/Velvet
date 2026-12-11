@@ -1,0 +1,245 @@
+/* v2 home. Every rule is scoped under .v2-theme, like v2.css. */
+
+.v2-theme .v2-home {
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- featured title -------------------------------------------------------- */
+.v2-theme .v2-featured {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+.v2-theme .v2-featured-art {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-raise);
+}
+.v2-theme .v2-featured-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* No backdrop: the poster sits centred on a soft ground rather than being
+   stretched into a landscape it was never cut for. */
+.v2-theme .v2-featured-art.is-poster {
+  display: grid;
+  place-items: center;
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+}
+.v2-theme .v2-featured-art.is-poster img {
+  width: auto;
+  height: 86%;
+  border-radius: var(--v2-radius-poster);
+}
+.v2-theme .v2-featured-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.v2-theme .v2-featured-title {
+  margin: 0;
+  font-size: clamp(28px, 2.6vw, 38px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  color: var(--v2-display);
+  overflow-wrap: anywhere;
+}
+.v2-theme .v2-featured-overview {
+  max-width: 60ch; /* a comfortable reading measure, however wide the column */
+  margin: 4px 0 0;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--v2-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v2-theme .v2-featured-reason {
+  max-width: 60ch;
+  margin: 0;
+  font-size: 14px;
+  color: var(--v2-muted);
+  font-style: italic;
+}
+.v2-theme .v2-featured-text .v2-btn {
+  margin-top: 8px;
+}
+
+/* --- poster rows, with the feed's reason and "Not for me" ------------------ */
+.v2-theme .v2-feed-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v2-theme .v2-feed-reason {
+  margin: 6px 2px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-dismiss {
+  align-self: flex-start;
+  margin: 4px 0 0;
+  min-height: 32px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  font: 500 13px var(--v2-font-ui);
+  color: var(--v2-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--v2-t) var(--v2-ease), color var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-feed-card:hover .v2-dismiss,
+.v2-theme .v2-feed-card:focus-within .v2-dismiss {
+  opacity: 1;
+}
+.v2-theme .v2-dismiss:hover {
+  color: var(--v2-accent);
+}
+/* Touch screens have no hover, so the button would be unreachable. */
+@media (hover: none) {
+  .v2-theme .v2-dismiss {
+    opacity: 1;
+    min-height: 40px;
+  }
+}
+
+/* --- from your friends ----------------------------------------------------- */
+.v2-theme .v2-friends {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v2-theme .v2-friend {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--v2-line);
+}
+.v2-theme .v2-friend:first-child {
+  border-top: 0;
+}
+.v2-theme .v2-friend-body p {
+  margin: 0;
+}
+.v2-theme .v2-friend-line {
+  font-size: 14px;
+}
+.v2-theme .v2-friend-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--v2-display);
+  text-decoration: none;
+}
+.v2-theme .v2-friend-what {
+  margin-top: 2px !important;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.v2-theme .v2-friend-title {
+  font-weight: 500;
+  color: var(--v2-accent);
+  text-decoration: none;
+}
+.v2-theme .v2-friend-name:hover,
+.v2-theme .v2-friend-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.v2-theme .v2-stars-static {
+  display: inline-flex;
+  gap: 2px;
+  color: var(--v2-star-empty);
+}
+.v2-theme .v2-stars-static svg {
+  width: 20px;
+  height: 20px;
+}
+.v2-theme .v2-stars-static svg.on {
+  color: var(--v2-star);
+}
+
+/* --- empty ------------------------------------------------------------------ */
+.v2-theme .v2-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+  padding: 20px 22px;
+  border: 1px dashed var(--v2-line-strong);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-surface);
+}
+.v2-theme .v2-empty p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-empty b {
+  color: var(--v2-ink);
+  font-weight: 600;
+}
+
+/* --- loading -------------------------------------------------------------- */
+.v2-theme .v2-skel-poster {
+  aspect-ratio: 2 / 3;
+}
+
+/* --- wide desktop: keep the featured image compact ------------------------
+   With the wider container the 16:9 frame would grow past 500px tall. Cap
+   the frame instead and let object-fit: cover crop the backdrop's top and
+   bottom evenly, nudged slightly upward (faces usually sit in the upper
+   half of a backdrop) so the subject stays in frame. Nothing is scaled out of
+   proportion. Below 1280px the frame never reaches the cap. */
+@media (min-width: 1280px) {
+  .v2-theme .v2-featured-art {
+    width: 100%; /* keep the column's width; without it aspect-ratio narrows the frame instead of cropping */
+    max-height: 440px;
+  }
+  .v2-theme .v2-featured-art:not(.is-poster) img {
+    object-position: 50% 40%;
+  }
+}
+
+/* --- narrow ------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .v2-theme .v2-featured {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+}
+@media (max-width: 560px) {
+  .v2-theme .v2-friend {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .v2-theme .v2-friend .v2-stars-static {
+    grid-column: 2;
+  }
+  .v2-theme .v2-stars-static svg {
+    width: 17px;
+    height: 17px;
+  }
+}

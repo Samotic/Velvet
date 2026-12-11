@@ -1,0 +1,998 @@
+/* ===========================================================================
+   VELVET v2 — scoped design system: "golden-hour cinema"
+   ---------------------------------------------------------------------------
+   Warm ivory surfaces, a slim brown-charcoal header, and a small amount of
+   theatre-seat red for the one primary action per section, the active nav
+   underline, selected filters and rating stars. Posters and backdrops bring
+   the colour; the chrome stays quiet so nothing competes with them.
+
+   Every rule sits under `.v2-theme`. Nothing here targets :root, html, body
+   or a bare element: the App Router keeps a stylesheet loaded after
+   client-side navigation, so an unscoped rule would leak onto screens that
+   have not moved to v2 yet.
+
+   Contrast, measured (WCAG 2.x):
+     text #2B2221 on page #EFE4DA ........ 12.4:1
+     muted #665653 on page ................ 5.6:1   on card 6.0:1   on hover 5.1:1
+     red #A33C37 on page .................. 5.2:1   on card 5.5:1   on selected 4.9:1
+     white on red #A33C37 ................. 6.4:1   on hover #882F2B 8.4:1
+     header text #F3EAE3 on #342829 ..... 11.9:1   header muted #CDBDB5 7.8:1
+   =========================================================================== */
+
+.v2-theme {
+  /* --- ground ------------------------------------------------------------ */
+  --v2-bg: #efe4da; /* page */
+  --v2-surface: #f5ece5; /* cards, panels, inputs */
+  --v2-raise: #e8d9ce; /* hover on a card, skeleton base */
+  --v2-selected: #f0ddd8; /* selected chip / row / tab */
+  --v2-line: #dac8bf; /* borders */
+  --v2-line-strong: #c9b3a8; /* outlined controls at rest */
+
+  /* --- header ------------------------------------------------------------- */
+  --v2-header: #342829;
+  --v2-on-header: #f3eae3;
+  --v2-on-header-muted: #cdbdb5;
+  --v2-header-hover: rgba(243, 234, 227, 0.08);
+  --v2-header-accent: #d98a80; /* active underline, readable on #342829 (5.3:1) */
+
+  /* --- text --------------------------------------------------------------- */
+  --v2-display: #2b2221; /* headings */
+  --v2-ink: #2b2221; /* body copy */
+  --v2-muted: #665653; /* secondary */
+
+  /* --- accent: theatre-seat red ------------------------------------------ */
+  --v2-accent: #a33c37;
+  --v2-accent-hover: #882f2b;
+  --v2-on-accent: #ffffff;
+  --v2-accent-wash: rgba(163, 60, 55, 0.08);
+  --v2-focus: #a33c37;
+
+  /* --- ratings and status ------------------------------------------------- */
+  --v2-star: #a33c37; /* stars are red, like the reference */
+  --v2-star-empty: #d6c4ba;
+  --v2-success: #2f6f4f; /* 5.6:1 on page */
+  --v2-danger: #8f2420; /* destructive; darker than the primary red, and always labelled */
+
+  /* --- shape, type, motion ----------------------------------------------- */
+  --v2-radius: 6px; /* buttons, inputs, panels */
+  --v2-radius-card: 6px;
+  --v2-radius-poster: 4px;
+  --v2-radius-pill: 100px;
+  --v2-shadow: 0 1px 2px rgba(43, 34, 33, 0.06), 0 8px 24px -16px rgba(43, 34, 33, 0.35);
+  --v2-font-ui: var(--font-inter), 'Inter', system-ui, -apple-system, sans-serif;
+  --v2-font-display: var(--v2-font-ui);
+  --v2-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --v2-t: 0.2s;
+  --v2-nav-h: 64px;
+  --v2-gutter: 40px;
+  --v2-max: 1720px; /* the shared desktop cap: header, Home and every page */
+
+  /* --- bridge for components that predate v2 ------------------------------
+     Screens not yet rebuilt (and pieces reused inside v2 screens, such as the
+     review list) read the original --v-* tokens and their aliases. Custom
+     properties resolve where they are declared, so the aliases have to be
+     restated here, not just the --v-* names, or they keep their :root
+     (dark) values. */
+  --v-ink: var(--v2-bg);
+  --v-surface: var(--v2-surface);
+  --v-nav: var(--v2-header);
+  --v-raise: var(--v2-raise);
+  --v-sunk: #e6d6ca;
+  --v-hero-a: var(--v2-surface);
+  --v-hero-b: var(--v2-bg);
+  --v-accent: var(--v2-accent);
+  --v-accent-hi: var(--v2-accent-hover);
+  --v-accent-mid: var(--v2-accent);
+  --v-accent-dim: var(--v2-line);
+  --v-on-accent: var(--v2-on-accent);
+  --v-text: var(--v2-ink);
+  --v-display: var(--v2-display);
+  --v-mist: var(--v2-muted);
+  --v-mist-2: var(--v2-muted);
+  --v-faint: #7a6a66;
+  --v-line: var(--v2-line);
+  --v-line-solid: var(--v2-line);
+  --v-overlay: rgba(43, 34, 33, 0.45);
+  --v-success: var(--v2-success);
+  --v-warning: #7a5200;
+  --v-danger: var(--v2-danger);
+  --v-ink-rgb: 239, 228, 218;
+  --v-surface-rgb: 245, 236, 229;
+  --v-sunk-rgb: 230, 214, 202;
+  --v-raise-rgb: 232, 217, 206;
+  --v-accent-rgb: 163, 60, 55;
+  --v-accent-hi-rgb: 43, 34, 33;
+  --v-text-rgb: 43, 34, 33;
+  --v-danger-rgb: 143, 36, 32;
+  --bg: var(--v2-bg);
+  --bg-raise: var(--v2-surface);
+  --bg-sunk: #e6d6ca;
+  --bg-input: var(--v2-surface);
+  --accent: var(--v2-accent);
+  --accent-bright: var(--v2-accent-hover);
+  --accent-light: var(--v2-accent);
+  --accent-pale: var(--v2-ink);
+  --accent-deep: var(--v2-line);
+  --white: var(--v2-display);
+  --cream: var(--v2-ink);
+  --display: var(--v2-display);
+  --ink: var(--v2-ink);
+  --muted: var(--v2-muted);
+  --muted-2: var(--v2-muted);
+  --on-accent: var(--v2-on-accent);
+  --line: var(--v2-line);
+  --line-soft: rgba(43, 34, 33, 0.08);
+  --line-strong: var(--v2-line-strong);
+  --line-accent: var(--v2-accent);
+  --card: var(--v2-surface);
+  --card-hover: var(--v2-raise);
+  --ok: var(--v2-success);
+  --bad: var(--v2-danger);
+  --warn: #7a5200;
+  --font-display: var(--v2-font-ui);
+  --font-cond: var(--v2-font-ui);
+  --nav-h: var(--v2-nav-h);
+  --col: var(--v2-max);
+  --gutter: var(--v2-gutter);
+
+  /* Messages: soft neutral bubbles, a light warm-red tint for your own. The
+     thread stacks four planes (page, bubble, composer, hover), so they are
+     kept further apart than the page ramp. */
+  --chat-bg: #f6efe9;
+  --chat-surface: #fffaf6;
+  --chat-surface-raised: #efe3da;
+  --chat-accent: #f0ddd8;
+  --chat-border: #e3d3c9;
+  --chat-text: #2b2221;
+  --chat-text-muted: #665653;
+
+  min-height: 100vh;
+  background: var(--v2-bg);
+  color: var(--v2-ink);
+  font-family: var(--v2-font-ui);
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (max-width: 720px) {
+  .v2-theme {
+    --v2-gutter: 18px;
+  }
+}
+/* Wide desktops: a little more air at the sides, so content that now runs
+   wider still sits clear of the window edge. */
+@media (min-width: 1280px) {
+  .v2-theme {
+    --v2-gutter: 56px;
+  }
+}
+@media (max-width: 767px) {
+  .v2-theme {
+    --v2-nav-h: 60px;
+  }
+}
+
+/* --- base inside the scope ---------------------------------------------- */
+.v2-theme *,
+.v2-theme *::before,
+.v2-theme *::after {
+  box-sizing: border-box;
+}
+.v2-theme a {
+  color: inherit;
+}
+.v2-theme :focus-visible {
+  outline: 2px solid var(--v2-focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.v2-theme .v2-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* --- type ----------------------------------------------------------------- */
+.v2-theme .v2-h1,
+.v2-theme .v2-h2,
+.v2-theme .v2-h3 {
+  font-family: var(--v2-font-display);
+  font-weight: 600;
+  color: var(--v2-display);
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  margin: 0;
+}
+.v2-theme .v2-h1 {
+  font-size: clamp(30px, 3.4vw, 44px);
+}
+.v2-theme .v2-h2 {
+  font-size: clamp(22px, 2vw, 28px);
+}
+.v2-theme .v2-h3 {
+  font-size: 20px;
+}
+.v2-theme .v2-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-body {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--v2-ink);
+}
+.v2-theme .v2-muted {
+  color: var(--v2-muted);
+}
+.v2-theme .v2-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--v2-muted);
+  font-size: 16px;
+}
+.v2-theme .v2-meta > * + *::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--v2-muted);
+}
+
+/* --- header ----------------------------------------------------------------- */
+.v2-theme .v2-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--v2-header);
+  color: var(--v2-on-header);
+}
+.v2-theme .v2-nav-inner {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  max-width: var(--v2-max);
+  height: var(--v2-nav-h);
+  margin: 0 auto;
+  padding: 0 var(--v2-gutter);
+}
+.v2-theme .v2-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--v2-on-header);
+  text-decoration: none;
+  margin-right: auto;
+}
+/* The brand mark: the approved artwork as supplied, never recoloured. */
+.v2-theme .v2-brand-mark {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+.v2-theme .v2-nav-links {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  gap: 8px;
+}
+.v2-theme .v2-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--v2-on-header);
+  font-size: 16px;
+  font-weight: 400;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.v2-theme .v2-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--v2-header-accent);
+  transform: scaleX(0);
+  transition: transform var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-nav-link:hover::after {
+  transform: scaleX(0.5);
+}
+.v2-theme .v2-nav-link[aria-current='page'] {
+  font-weight: 500;
+}
+.v2-theme .v2-nav-link[aria-current='page']::after {
+  transform: scaleX(1);
+}
+.v2-theme .v2-nav-link:focus-visible,
+.v2-theme .v2-icon-btn:focus-visible {
+  outline-color: var(--v2-on-header);
+  outline-offset: -4px;
+}
+.v2-theme .v2-nav-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+.v2-theme .v2-icon-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--v2-radius-pill);
+  border: 0;
+  background: none;
+  color: var(--v2-on-header);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-icon-btn:hover {
+  background: var(--v2-header-hover);
+}
+.v2-theme .v2-icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+.v2-theme .v2-icon-btn .v2-badge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+}
+.v2-theme .v2-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-accent);
+  color: var(--v2-on-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--v2-header);
+}
+.v2-theme .v2-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: var(--v2-radius-pill);
+  background: none;
+  color: var(--v2-on-header);
+  cursor: pointer;
+}
+.v2-theme .v2-account:hover {
+  background: var(--v2-header-hover);
+}
+.v2-theme .v2-account svg {
+  width: 16px;
+  height: 16px;
+  transform: rotate(90deg);
+}
+.v2-theme .v2-menu-wrap {
+  position: relative;
+}
+.v2-theme .v2-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 210px;
+  padding: 6px;
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-radius);
+  box-shadow: var(--v2-shadow);
+  display: flex;
+  flex-direction: column;
+  color: var(--v2-ink);
+}
+.v2-theme .v2-menu a,
+.v2-theme .v2-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--v2-ink);
+  font: 400 15px var(--v2-font-ui);
+  text-decoration: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.v2-theme .v2-menu svg {
+  width: 18px;
+  height: 18px;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-menu a:hover,
+.v2-theme .v2-menu button:hover {
+  background: var(--v2-selected);
+}
+.v2-theme .v2-menu hr {
+  border: 0;
+  border-top: 1px solid var(--v2-line);
+  margin: 6px 4px;
+}
+
+/* Phones and small tablets: the four sections move to the bottom bar
+   (BottomNav), so the header keeps the wordmark and the tools only. */
+@media (max-width: 900px) {
+  .v2-theme .v2-nav-links {
+    display: none;
+  }
+  .v2-theme .v2-brand {
+    font-size: 26px;
+    gap: 8px;
+  }
+  .v2-theme .v2-brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+  .v2-theme .v2-account .v2-chev {
+    display: none;
+  }
+}
+
+/* --- main column ------------------------------------------------------------ */
+.v2-theme .v2-main {
+  max-width: var(--v2-max);
+  margin: 0 auto;
+  padding: 28px var(--v2-gutter) 72px;
+}
+/* The Advisor and Messages are two-pane apps that run to the glass and size
+   themselves to the viewport below the header (calc(100vh - var(--nav-h))). */
+.v2-theme .v2-main--flush {
+  max-width: none;
+  padding: 0;
+}
+@media (max-width: 900px) {
+  .v2-theme .v2-main {
+    padding-bottom: 96px; /* clear the bottom bar */
+  }
+  .v2-theme .v2-main--flush {
+    padding-bottom: 0;
+  }
+}
+
+/* --- bottom navigation (phones), the existing BottomNav restyled ------------ */
+.v2-theme .nav {
+  background: var(--v2-header);
+  backdrop-filter: none;
+  border-top: 0;
+  padding: 8px 0 calc(10px + env(safe-area-inset-bottom));
+}
+.v2-theme .nav-item {
+  min-width: 56px;
+  min-height: 44px;
+  justify-content: center;
+  color: var(--v2-on-header-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.v2-theme .nav-item.active {
+  color: var(--v2-on-header);
+}
+.v2-theme .nav-item.active::after {
+  content: '';
+  position: absolute;
+  bottom: -4px;
+  width: 22px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--v2-header-accent);
+}
+
+/* --- buttons -------------------------------------------------------------- */
+.v2-theme .v2-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 28px;
+  border-radius: var(--v2-radius);
+  border: 1.5px solid var(--v2-accent);
+  background: var(--v2-accent);
+  color: var(--v2-on-accent);
+  font: 600 17px var(--v2-font-ui);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--v2-t) var(--v2-ease), border-color var(--v2-t) var(--v2-ease),
+    color var(--v2-t) var(--v2-ease), transform 0.12s var(--v2-ease);
+}
+.v2-theme .v2-btn:hover {
+  background: var(--v2-accent-hover);
+  border-color: var(--v2-accent-hover);
+}
+.v2-theme .v2-btn:active {
+  transform: scale(0.98);
+}
+.v2-theme .v2-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.v2-theme .v2-btn svg {
+  width: 20px;
+  height: 20px;
+}
+/* Secondary: outlined red, never a second fill. */
+.v2-theme .v2-btn--ghost {
+  background: transparent;
+  color: var(--v2-accent);
+  border-color: var(--v2-accent);
+}
+.v2-theme .v2-btn--ghost:hover {
+  background: var(--v2-accent-wash);
+  border-color: var(--v2-accent-hover);
+  color: var(--v2-accent-hover);
+}
+.v2-theme .v2-btn--ghost[aria-pressed='true'] {
+  background: var(--v2-selected);
+}
+/* Quiet: text-weight action for tertiary things (share, show more). */
+.v2-theme .v2-btn--quiet {
+  background: transparent;
+  border-color: var(--v2-line-strong);
+  color: var(--v2-ink);
+}
+.v2-theme .v2-btn--quiet:hover {
+  background: var(--v2-surface);
+  border-color: var(--v2-muted);
+}
+.v2-theme .v2-btn--sm {
+  min-height: 40px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+.v2-theme .v2-btn--lg {
+  min-height: 52px;
+  padding: 0 34px;
+  font-size: 18px;
+}
+.v2-theme .v2-btn > :not(.ripple) {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- chips / filters ------------------------------------------------------ */
+.v2-theme .v2-chip {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: var(--v2-radius-pill);
+  border: 1px solid var(--v2-line-strong);
+  background: var(--v2-surface);
+  color: var(--v2-ink);
+  font: 500 15px var(--v2-font-ui);
+  cursor: pointer;
+  transition: background var(--v2-t) var(--v2-ease), border-color var(--v2-t) var(--v2-ease),
+    color var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-chip:hover {
+  border-color: var(--v2-accent);
+}
+/* Selected is a fill AND a tick, so it never rests on colour alone. */
+.v2-theme .v2-chip[aria-pressed='true'] {
+  background: var(--v2-selected);
+  border-color: var(--v2-accent);
+  color: var(--v2-accent-hover);
+}
+.v2-theme .v2-chip[aria-pressed='true']::before {
+  content: '✓';
+  font-size: 13px;
+  font-weight: 700;
+}
+.v2-theme .v2-chip .v2-dot {
+  display: none;
+}
+
+/* --- type tag and rating ------------------------------------------------- */
+.v2-theme .v2-type {
+  color: var(--v2-muted);
+  font-size: inherit;
+}
+.v2-theme .v2-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v2-ink);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.v2-theme .v2-rating svg {
+  width: 17px;
+  height: 17px;
+  color: var(--v2-star);
+}
+.v2-theme .v2-rating .v2-out-of {
+  font-weight: 400;
+  color: var(--v2-muted);
+}
+
+/* --- panels and cards ----------------------------------------------------- */
+.v2-theme .v2-panel {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-radius-card);
+}
+.v2-theme .v2-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  transition: transform var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-card:hover {
+  transform: translateY(-4px);
+}
+.v2-theme .v2-card-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--v2-radius-poster);
+  background: var(--v2-raise);
+  box-shadow: 0 1px 2px rgba(43, 34, 33, 0.12);
+}
+.v2-theme .v2-card-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* The shine sweep the motion rules ask of every poster. */
+.v2-theme .v2-card-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.18) 50%, transparent 65%);
+  transform: translateX(-100%);
+  transition: transform 0.7s var(--v2-ease);
+  pointer-events: none;
+}
+.v2-theme .v2-card:hover .v2-card-poster::after {
+  transform: translateX(100%);
+}
+.v2-theme .v2-card-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 2px;
+}
+.v2-theme .v2-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--v2-display);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-theme .v2-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-card-saved {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--v2-radius-pill);
+  background: rgba(43, 34, 33, 0.82);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+}
+.v2-theme .v2-card-saved svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* --- section headings ----------------------------------------------------- */
+.v2-theme .v2-section {
+  margin-top: 44px;
+}
+.v2-theme .v2-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.v2-theme .v2-section-head p {
+  margin: 4px 0 0;
+  color: var(--v2-muted);
+  font-size: 15px;
+}
+.v2-theme .v2-section-link {
+  flex-shrink: 0;
+  color: var(--v2-accent);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.v2-theme .v2-section-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* --- form fields ------------------------------------------------------------ */
+.v2-theme .v2-input,
+.v2-theme .v2-textarea {
+  width: 100%;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: var(--v2-radius);
+  background: #fbf6f2;
+  color: var(--v2-ink);
+  font: 400 16px/1.5 var(--v2-font-ui);
+  transition: border-color var(--v2-t) var(--v2-ease), box-shadow var(--v2-t) var(--v2-ease);
+}
+.v2-theme .v2-input {
+  height: 48px;
+  padding: 0 14px;
+}
+.v2-theme .v2-textarea {
+  min-height: 96px;
+  padding: 12px 14px;
+  resize: vertical;
+}
+.v2-theme .v2-input::placeholder,
+.v2-theme .v2-textarea::placeholder {
+  color: var(--v2-muted);
+}
+.v2-theme .v2-input:focus,
+.v2-theme .v2-textarea:focus {
+  outline: none;
+  border-color: var(--v2-accent);
+  box-shadow: 0 0 0 3px var(--v2-accent-wash);
+}
+.v2-theme .v2-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* --- shimmer skeleton (shared by every loading state) --------------------- */
+.v2-theme .v2-skeleton {
+  background: linear-gradient(90deg, var(--v2-raise) 0%, #f3e9e1 50%, var(--v2-raise) 100%);
+  background-size: 200% 100%;
+  animation: v2-shimmer 1.4s linear infinite;
+  border-radius: var(--v2-radius-poster);
+}
+@keyframes v2-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* --- reduced motion: everything above collapses -------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .v2-theme *,
+  .v2-theme *::before,
+  .v2-theme *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .v2-theme .v2-card:hover {
+    transform: none;
+  }
+  .v2-theme .v2-card-poster::after {
+    display: none;
+  }
+}
+
+/* --- ripple on v2 controls ---------------------------------------------------
+   The global ripple is drawn in the accent; on a red fill it would vanish, so
+   filled buttons ripple light and outlined ones ripple a red wash. */
+.v2-theme .v2-btn .ripple {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0));
+}
+.v2-theme .v2-btn--ghost .ripple,
+.v2-theme .v2-btn--quiet .ripple,
+.v2-theme .v2-chip .ripple {
+  background: radial-gradient(circle, rgba(163, 60, 55, 0.28), rgba(163, 60, 55, 0));
+}
+
+/* --- shared states from the original system, restated in this theme ---------
+   EmptyState and the review list's empty block come from components/ui; the
+   original condensed caps title reads as a different product here. */
+.v2-theme .empty {
+  padding: 36px 24px;
+  border: 1px dashed var(--v2-line-strong);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-surface);
+}
+.v2-theme .empty-ic {
+  color: var(--v2-muted);
+  opacity: 1;
+  font-size: 24px;
+}
+.v2-theme .empty-title {
+  font-family: var(--v2-font-ui);
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--v2-display);
+}
+.v2-theme .empty-text {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--v2-muted);
+}
+
+/* The source tag on a catalogue score: "★ 4.2 / 5  TMDB". */
+.v2-theme .v2-source {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--v2-muted);
+  vertical-align: 1px;
+}
+
+/* --- full-page states: 404 and the error boundary ---------------------------- */
+.v2-theme .v2-state-page {
+  display: grid;
+  place-items: center;
+  min-height: calc(100vh - var(--v2-nav-h));
+}
+.v2-theme .v2-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 560px;
+}
+.v2-theme .v2-state .v2-body {
+  margin: 0 0 8px;
+}
+.v2-theme .v2-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* --- Discover (the search screen) ----------------------------------------------- */
+.v2-theme .v2-search-field {
+  position: relative;
+  margin-top: 22px;
+}
+.v2-theme .v2-search-field svg {
+  position: absolute;
+  left: 18px;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateY(-50%);
+  color: var(--v2-muted);
+  pointer-events: none;
+}
+.v2-theme .v2-search-field .v2-input {
+  height: 56px;
+  padding-left: 50px;
+  font-size: 18px;
+}
+.v2-theme .v2-type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+.v2-theme .v2-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 14px;
+}
+.v2-theme .v2-select {
+  height: 44px;
+  padding: 0 38px 0 14px;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: var(--v2-radius);
+  background: #fbf6f2
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23665653' stroke-width='1.6'/%3E%3C/svg%3E")
+    no-repeat right 14px center;
+  color: var(--v2-ink);
+  font: 400 15px var(--v2-font-ui);
+  appearance: none;
+  cursor: pointer;
+}
+.v2-theme .v2-select:focus {
+  outline: none;
+  border-color: var(--v2-accent);
+  box-shadow: 0 0 0 3px var(--v2-accent-wash);
+}
+.v2-theme .v2-year {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v2-muted);
+}
+.v2-theme .v2-year .v2-input {
+  width: 118px;
+  height: 44px;
+  font-size: 15px;
+}
+.v2-theme .v2-discover-label {
+  margin: 30px 0 16px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--v2-display);
+}
+@media (max-width: 560px) {
+  .v2-theme .v2-filter-row > label,
+  .v2-theme .v2-filter-row .v2-select {
+    flex: 1 1 140px;
+    width: 100%;
+  }
+  .v2-theme .v2-year {
+    flex: 1 1 100%;
+  }
+  .v2-theme .v2-year .v2-input {
+    flex: 1;
+    width: auto;
+  }
+}
