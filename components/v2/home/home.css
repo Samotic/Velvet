@@ -55,6 +55,7 @@
   overflow-wrap: anywhere;
 }
 .v2-theme .v2-featured-overview {
+  max-width: 60ch; /* a comfortable reading measure, however wide the column */
   margin: 4px 0 0;
   font-size: 17px;
   line-height: 1.5;
@@ -65,6 +66,7 @@
   overflow: hidden;
 }
 .v2-theme .v2-featured-reason {
+  max-width: 60ch;
   margin: 0;
   font-size: 14px;
   color: var(--v2-muted);
@@ -203,6 +205,22 @@
 /* --- loading -------------------------------------------------------------- */
 .v2-theme .v2-skel-poster {
   aspect-ratio: 2 / 3;
+}
+
+/* --- wide desktop: keep the featured image compact ------------------------
+   With the wider container the 16:9 frame would grow past 500px tall. Cap
+   the frame instead and let object-fit: cover crop the backdrop's top and
+   bottom evenly, nudged slightly upward (faces usually sit in the upper
+   half of a backdrop) so the subject stays in frame. Nothing is scaled out of
+   proportion. Below 1280px the frame never reaches the cap. */
+@media (min-width: 1280px) {
+  .v2-theme .v2-featured-art {
+    width: 100%; /* keep the column's width; without it aspect-ratio narrows the frame instead of cropping */
+    max-height: 440px;
+  }
+  .v2-theme .v2-featured-art:not(.is-poster) img {
+    object-position: 50% 40%;
+  }
 }
 
 /* --- narrow ------------------------------------------------------------- */

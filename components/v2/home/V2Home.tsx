@@ -219,7 +219,7 @@ export function V2Home() {
 
 function RowSkeleton({ columns }: { columns: number }) {
   return (
-    <div className="rail v2-row" aria-hidden>
+    <div className="rail v2-row" aria-hidden style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {Array.from({ length: columns }, (_, i) => (
         <div key={i} className="v2-skeleton v2-skel-poster" />
       ))}

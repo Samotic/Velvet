@@ -5,12 +5,15 @@ import { useSyncExternalStore } from 'react';
 /**
  * How many columns the shared `.rail` grid has right now.
  *
- * Mirrors the breakpoints in globals.css exactly (2 → 3 → 4 → 5 → 6 at 560,
- * 900, 1180 and 1360px). A rail that knows its column count can show exactly
- * one full row: no orphaned card, and no empty slot on the right at 1440 or
- * 1920. If those breakpoints ever move, move these with them.
+ * Follows the breakpoints in globals.css (2 → 3 → 4 → 5 → 6 at 560, 900, 1180
+ * and 1360px), plus a seventh column from 1600px, where the wider v2
+ * container (--v2-max, 1720px) has room for it. v2 rows set their own
+ * grid-template-columns from this number, so the extra step needs no CSS. A
+ * rail that knows its column count can show exactly one full row: no orphaned
+ * card, and no empty slot on the right.
  */
 const STEPS: [query: string, cols: number][] = [
+  ['(min-width: 1600px)', 7],
   ['(min-width: 1360px)', 6],
   ['(min-width: 1180px)', 5],
   ['(min-width: 900px)', 4],

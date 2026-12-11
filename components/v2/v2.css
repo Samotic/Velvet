@@ -65,7 +65,7 @@
   --v2-t: 0.2s;
   --v2-nav-h: 64px;
   --v2-gutter: 40px;
-  --v2-max: 1360px;
+  --v2-max: 1720px; /* the shared desktop cap: header, Home and every page */
 
   /* --- bridge for components that predate v2 ------------------------------
      Screens not yet rebuilt (and pieces reused inside v2 screens, such as the
@@ -157,6 +157,13 @@
 @media (max-width: 720px) {
   .v2-theme {
     --v2-gutter: 18px;
+  }
+}
+/* Wide desktops: a little more air at the sides, so content that now runs
+   wider still sits clear of the window edge. */
+@media (min-width: 1280px) {
+  .v2-theme {
+    --v2-gutter: 56px;
   }
 }
 @media (max-width: 767px) {
