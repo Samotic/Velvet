@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 
 import { Rating } from '../models/Rating';
 import { WatchlistItem, WATCH_STATUSES, type WatchStatus } from '../models/WatchlistItem';
+import { applyProgress } from '../services/watchProgress';
 import { fail, ok } from '../utils/http';
 import { isContentType, isObjectId, str } from '../utils/validation';
 
@@ -119,36 +120,39 @@ export async function toggle(req: Request, res: Response): Promise<Response> {
   }
 }
 
-/** PUT /api/watchlist/:id — change status or progress. */
+/**
+ * PUT /api/watchlist/:id — change status or progress.
+ *
+ * The rules (which fields fit which type, finishing, reopening) live in
+ * services/watchProgress.ts. Ratings are another collection, so nothing here
+ * can touch a rating or a review.
+ */
 export async function update(req: Request, res: Response): Promise<Response> {
   try {
     const id = req.params.id;
     if (!isObjectId(id)) return fail(res, 'Not found', 404);
 
+    // Scoped by userId as well as id, so one user can't read or edit another's row.
+    const scope = { _id: id, userId: req.user!.userId };
+    const current = await WatchlistItem.findOne(scope);
+    if (!current) return fail(res, 'Not found', 404);
+
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const patch: Record<string, unknown> = {};
+    const result = applyProgress(body, current.contentType, {
+      status: current.status,
+      progressPercent: current.progressPercent ?? 0,
+      progressMinutes: current.progressMinutes ?? null,
+      runtimeMinutes: current.runtimeMinutes ?? null,
+      progressSeason: current.progressSeason ?? null,
+      progressEpisode: current.progressEpisode ?? null,
+      playedMinutes: current.playedMinutes ?? null,
+    });
+    if (!result.ok) return fail(res, result.error, 422);
 
-    if (body.status !== undefined) {
-      if (!isStatus(body.status)) return fail(res, 'Unrecognised status', 422);
-      patch.status = body.status;
-      // Finishing something implies completion; leaving a half-filled bar on a
-      // finished row reads as a bug.
-      if (body.status === 'finished' && body.progressPercent === undefined) {
-        patch.progressPercent = 100;
-      }
-    }
-    if (body.progressPercent !== undefined) {
-      const n = Number(body.progressPercent);
-      if (!Number.isFinite(n) || n < 0 || n > 100) return fail(res, 'Progress is 0–100', 422);
-      patch.progressPercent = Math.round(n);
-    }
-
-    // Scoped by userId as well as id, so one user can't edit another's row.
-    const doc = await WatchlistItem.findOneAndUpdate(
-      { _id: id, userId: req.user!.userId },
-      patch,
-      { new: true, runValidators: true },
-    );
+    const doc = await WatchlistItem.findOneAndUpdate(scope, { $set: result.patch }, {
+      new: true,
+      runValidators: true,
+    });
     if (!doc) return fail(res, 'Not found', 404);
 
     return ok(res, { item: doc.toJSON() });
