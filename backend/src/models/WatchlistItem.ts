@@ -14,8 +14,17 @@ export interface IWatchlistItem {
   poster: string | null;
   year: string | null;
   status: WatchStatus;
-  /** 0-100. Only meaningful while `status` is 'watching'. */
+  /** 0-100. Derived for films with a runtime; kept as-is on older rows. */
   progressPercent: number;
+  /**
+   * Optional, typed progress — see services/watchProgress.ts. null means "not
+   * recorded", which is different from 0.
+   */
+  progressMinutes: number | null; // film: the minute reached
+  runtimeMinutes: number | null; // film: its length, when the catalogue knew it
+  progressSeason: number | null; // series: last season completed into
+  progressEpisode: number | null; // series: last episode completed
+  playedMinutes: number | null; // game: total time played
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +39,11 @@ const watchlistSchema = new Schema<IWatchlistItem>(
     year: { type: String, default: null },
     status: { type: String, enum: WATCH_STATUSES, default: 'want' },
     progressPercent: { type: Number, default: 0, min: 0, max: 100 },
+    progressMinutes: { type: Number, default: null, min: 0 },
+    runtimeMinutes: { type: Number, default: null, min: 1 },
+    progressSeason: { type: Number, default: null, min: 1 },
+    progressEpisode: { type: Number, default: null, min: 1 },
+    playedMinutes: { type: Number, default: null, min: 0 },
   },
   {
     timestamps: true,

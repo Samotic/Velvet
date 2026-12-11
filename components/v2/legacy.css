@@ -168,6 +168,21 @@
   font-weight: 600;
   color: var(--v2-display);
 }
+/* The user's own rating on a card: bottom-left, clear of the type tag at the
+   top, and labelled "You" so it never reads as the catalogue's score. */
+.v2-theme .poster-score {
+  top: auto;
+  bottom: 8px;
+  left: 8px;
+  font-family: var(--v2-font-ui);
+  font-size: 12px;
+  color: #fff;
+  background: rgba(43, 34, 33, 0.82);
+  backdrop-filter: none;
+}
+.v2-theme .poster-score svg {
+  color: #f0b4ad;
+}
 .v2-theme .poster-type {
   left: 8px;
   right: auto;
