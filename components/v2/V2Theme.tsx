@@ -1,4 +1,5 @@
 import './v2.css';
+import './legacy.css';
 
 /**
  * The scope for every v2 screen. Wraps a page's content and is the only place

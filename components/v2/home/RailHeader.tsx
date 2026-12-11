@@ -1,16 +1,30 @@
-/** A numbered section heading: the number in accent, the title in the display serif. */
-export function RailHeader({ num, title, reason, id }: { num: number; title: string; reason?: string; id: string }) {
+import Link from 'next/link';
+
+/** A section heading: bold title, an optional one-line reason, an optional link. */
+export function RailHeader({
+  title,
+  reason,
+  id,
+  link,
+}: {
+  title: string;
+  reason?: string;
+  id: string;
+  link?: { href: string; label: string };
+}) {
   return (
-    <header className="v2-rail-head">
-      <span className="v2-rail-num" aria-hidden>
-        {String(num).padStart(2, '0')}
-      </span>
+    <header className="v2-section-head">
       <div>
         <h2 className="v2-h2" id={id}>
           {title}
         </h2>
-        {reason && <p className="v2-rail-reason">{reason}</p>}
+        {reason && <p>{reason}</p>}
       </div>
+      {link && (
+        <Link href={link.href} className="v2-section-link">
+          {link.label}
+        </Link>
+      )}
     </header>
   );
 }

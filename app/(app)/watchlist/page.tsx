@@ -29,6 +29,8 @@ const SORTS: { id: SortKey; label: string }[] = [
   { id: 'year', label: 'Year' },
 ];
 
+const TYPE_FILTER_LABEL: Record<ContentType, string> = { movie: 'Films', series: 'Series', game: 'Games' };
+
 export default function WatchlistPage() {
   return (
     <ProtectedRoute>
@@ -150,7 +152,7 @@ function Watchlist() {
               className={`chip chip-sm${typeFilter === t ? ' active' : ''}`}
               onClick={() => setTypeFilter(t)}
             >
-              {TYPE_LABEL[t]}s only
+              {TYPE_FILTER_LABEL[t]}
             </button>
           ))}
         </div>

@@ -1,11 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { usePathname } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
-import { Bell, Bookmark, Logout, MessageIcon, Profile, Search, Settings, Sparkle } from '@/components/icons';
+import { Bell, Bookmark, ChevronRight, Logout, Profile, Settings } from '@/components/icons';
 import { Avatar } from '@/components/ui/Avatar';
 import { api } from '@/lib/api';
 import { onNotificationsChange } from '@/lib/notifications';
@@ -13,10 +13,23 @@ import { onSocket } from '@/lib/socket';
 
 const isAt = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
+/** The four places the header names, in the reference's order. Discover is
+ *  the search screen: filtering and catalogue search live there, not on Home. */
+const SECTIONS = [
+  { href: '/', label: 'Home' },
+  { href: '/search', label: 'Discover' },
+  { href: '/ai', label: 'AI Advisor' },
+  { href: '/messages', label: 'Messages' },
+];
+
 /**
- * The v2 top bar: wordmark left, search centred, Advisor / Messages / Profile
- * right. Below 860px it wraps to two rows (wordmark and icons, then a
- * full-width search) and the labels collapse to icons with aria-labels.
+ * The v2 header: a slim brown-charcoal bar with the wordmark, the four
+ * sections (an underline marks the current one), then notifications, the
+ * watchlist and the account menu. The header icon is the one Watchlist entry,
+ * so the menu does not repeat it.
+ *
+ * Below 900px the four sections hide and the existing bottom navigation
+ * (BottomNav) takes over, so a phone keeps the navigation it always had.
  *
  * Notifications keep a bell here: follow requests are tasks that arrive there,
  * and dropping the only route to them would strand them.
@@ -26,10 +39,8 @@ const isAt = (pathname: string, href: string) => pathname === href || pathname.s
  */
 export function V2Nav() {
   const pathname = usePathname();
-  const router = useRouter();
   const { user, isAuthenticated, logout } = useAuth();
 
-  const [q, setQ] = useState('');
   const [unreadMsgs, setUnreadMsgs] = useState(0);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -86,81 +97,72 @@ export function V2Nav() {
     };
   }, [menuOpen]);
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const term = q.trim();
-    router.push(term ? `/search?q=${encodeURIComponent(term)}` : '/search');
-  };
-
-  const current = (href: string) => (isAt(pathname, href) ? ('page' as const) : undefined);
+  const current = (href: string) =>
+    (href === '/' ? pathname === '/' : isAt(pathname, href)) ? ('page' as const) : undefined;
   const profileHref = user?.username ? `/profile/${user.username}` : '/profile';
 
   return (
     <header className="v2-nav">
       <nav className="v2-nav-inner" aria-label="Main">
-        <Link href="/" className="v2-brand" aria-label="Velvet home">
-          VEL<span>VET</span>
+        <Link href="/" className="v2-brand" aria-label="Velvet, home">
+          velvet
         </Link>
 
-        <form className="v2-search" role="search" onSubmit={submit}>
-          <Search />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search films, series, games and people"
-            aria-label="Search"
-          />
-        </form>
-
         <div className="v2-nav-links">
-          <Link href="/ai" className="v2-nav-link" aria-current={current('/ai')} aria-label="Advisor">
-            <Sparkle />
-            <span className="v2-nav-label">Advisor</span>
-          </Link>
-          <Link
-            href="/messages"
-            className="v2-nav-link"
-            aria-current={current('/messages')}
-            aria-label={unreadMsgs ? `Messages, ${unreadMsgs} unread` : 'Messages'}
-          >
-            <MessageIcon />
-            <span className="v2-nav-label">Messages</span>
-            {unreadMsgs > 0 && <span className="v2-badge">{unreadMsgs > 99 ? '99+' : unreadMsgs}</span>}
-          </Link>
+          {SECTIONS.map((s) => (
+            <Link key={s.href} href={s.href} className="v2-nav-link" aria-current={current(s.href)}>
+              {s.label}
+              {s.href === '/messages' && unreadMsgs > 0 && (
+                <span className="v2-badge" aria-label={`${unreadMsgs} unread`}>
+                  {unreadMsgs > 99 ? '99+' : unreadMsgs}
+                </span>
+              )}
+            </Link>
+          ))}
+        </div>
+
+        <div className="v2-nav-tools">
           <Link
             href="/notifications"
-            className="v2-nav-link"
+            className="v2-icon-btn"
             aria-current={current('/notifications')}
             aria-label={unreadNotifs ? `Notifications, ${unreadNotifs} unread` : 'Notifications'}
           >
             <Bell />
-            {unreadNotifs > 0 && <span className="v2-badge">{unreadNotifs > 99 ? '99+' : unreadNotifs}</span>}
+            {unreadNotifs > 0 && (
+              <span className="v2-badge" aria-hidden>
+                {unreadNotifs > 99 ? '99+' : unreadNotifs}
+              </span>
+            )}
+          </Link>
+          <Link href="/watchlist" className="v2-icon-btn" aria-current={current('/watchlist')} aria-label="Watchlist" title="Watchlist">
+            <Bookmark />
           </Link>
 
           <div className="v2-menu-wrap" ref={menuRef}>
             <button
               type="button"
-              className="v2-nav-link v2-avatar-btn"
+              className="v2-account"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              aria-label="Profile menu"
+              aria-label="Account menu"
               onClick={() => setMenuOpen((o) => !o)}
             >
-              <Avatar src={user?.profilePhoto} name={user?.displayName ?? user?.username} size="xs" />
-              <span className="v2-nav-label">Profile</span>
+              <Avatar src={user?.profilePhoto} name={user?.displayName ?? user?.username} size="md" />
+              <ChevronRight className="v2-chev" />
             </button>
             {menuOpen && (
               <div className="v2-menu" role="menu">
                 <Link href={profileHref} role="menuitem">
                   <Profile /> Your profile
                 </Link>
-                <Link href="/watchlist" role="menuitem">
-                  <Bookmark /> Watchlist
+                <Link href="/notifications" role="menuitem">
+                  <Bell /> Notifications
                 </Link>
                 <Link href="/settings" role="menuitem">
                   <Settings /> Settings
                 </Link>
+                <hr />
                 <button type="button" role="menuitem" onClick={() => void logout()}>
                   <Logout /> Sign out
                 </button>

@@ -5,20 +5,21 @@ import type { ComponentProps } from 'react';
 
 import { useRipple } from '@/components/ui/Ripple';
 
-type Look = { variant?: 'primary' | 'ghost'; size?: 'sm' | 'md' | 'lg' };
+type Look = { variant?: 'primary' | 'ghost' | 'quiet'; size?: 'sm' | 'md' | 'lg' };
 
 const cls = ({ variant = 'primary', size = 'md' }: Look, extra?: string) =>
   [
     'v2-btn',
     'ripple-host',
     variant === 'ghost' && 'v2-btn--ghost',
+    variant === 'quiet' && 'v2-btn--quiet',
     size !== 'md' && `v2-btn--${size}`,
     extra,
   ]
     .filter(Boolean)
     .join(' ');
 
-/** The one button. Primary is the filled accent pill sign-in uses; ghost is outlined. */
+/** The one button. Primary is the red fill (one per section); ghost is outlined red; quiet is a neutral outline for tertiary actions. */
 export function V2Button({
   variant,
   size,

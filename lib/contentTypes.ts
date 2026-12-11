@@ -108,8 +108,8 @@ export const WATCH_STATUSES = ['want', 'watching', 'finished'] as const;
 export type WatchStatus = (typeof WATCH_STATUSES)[number];
 
 export const WATCH_STATUS_LABEL: Record<WatchStatus, string> = {
-  want: 'Want to Watch',
-  watching: 'Currently Watching',
+  want: 'Want to watch',
+  watching: 'Currently watching',
   finished: 'Finished',
 };
 

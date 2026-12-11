@@ -21,7 +21,7 @@ import {
 } from '@/lib/ai';
 import { useRecorder } from '@/components/messages/useRecorder';
 import { MAX_VOICE_SECONDS } from '@/lib/messages';
-import { hrefFor, type AiMessage, type WatchStats } from '@/lib/contentTypes';
+import { hrefFor, TYPE_LABEL, type AiMessage, type WatchStats } from '@/lib/contentTypes';
 import { moodLabel } from '@/lib/onboarding';
 import { getWatchStats } from '@/lib/ratings';
 
@@ -262,7 +262,16 @@ function Advisor() {
               <div className="empty-text">
                 I know your taste — {user?.favouriteGenres.slice(0, 3).join(', ') || 'tell me more'}
                 {user?.favouriteMood ? `, and that you lean ${moodLabel(user.favouriteMood)?.toLowerCase()}` : ''}.
-                Start with a question, or pick one from the left.
+                Ask below, or start with one of these:
+              </div>
+              {/* Starter prompts sit with the input, not only in the sidebar,
+                  which is hidden below 1024px. */}
+              <div className="ai-starters">
+                {SUGGESTED_QUESTIONS.slice(0, 4).map((q) => (
+                  <button key={q} type="button" className="chip" disabled={thinking} onClick={() => void send(q)}>
+                    {q}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -305,16 +314,16 @@ function Advisor() {
                       <Link
                         key={`${art.contentType}-${art.contentId}`}
                         href={hrefFor(art.contentType, art.contentId)}
-                        className="ai-media-item"
-                        style={{ aspectRatio: String(art.aspect) }}
-                        aria-label={art.title}
+                        className="ai-pick"
                       >
-                        <CatalogImage
-                          src={art.url}
-                          alt={art.title}
-                          variant="card"
-                          sizes="120px"
-                        />
+                        <span className="ai-media-item" style={{ aspectRatio: String(art.aspect) }}>
+                          <CatalogImage src={art.url} alt="" variant="card" sizes="72px" />
+                        </span>
+                        <span className="ai-pick-text">
+                          <span className="ai-pick-type">{TYPE_LABEL[art.contentType]}</span>
+                          <span className="ai-pick-title">{art.title}</span>
+                          <span className="ai-pick-go">View title →</span>
+                        </span>
                       </Link>
                     ))}
                   </div>

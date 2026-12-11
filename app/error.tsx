@@ -2,6 +2,11 @@
 
 import { useEffect } from 'react';
 
+import { V2Button, V2ButtonLink } from '@/components/v2/Button';
+import { V2Nav } from '@/components/v2/V2Nav';
+import { V2Theme } from '@/components/v2/V2Theme';
+
+/** Anything that throws while rendering a screen lands here, in the app's theme. */
 export default function Error({
   error,
   reset,
@@ -14,17 +19,23 @@ export default function Error({
   }, [error]);
 
   return (
-    <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
-      <div className="empty" style={{ width: '100%' }}>
-        <div className="empty-ic">⚠</div>
-        <div className="empty-title">Something broke</div>
-        <div className="empty-text" style={{ marginBottom: 20 }}>
-          Couldn&rsquo;t load that. This is usually TMDB rate-limiting or a bad API key.
+    <V2Theme>
+      <V2Nav />
+      <main className="v2-main v2-state-page">
+        <div className="v2-state" role="alert">
+          <p className="v2-eyebrow">Something went wrong</p>
+          <h1 className="v2-h1">This screen couldn&rsquo;t load</h1>
+          <p className="v2-body v2-muted">
+            It&rsquo;s usually the catalogue being briefly unavailable. Trying again often works.
+          </p>
+          <div className="v2-state-actions">
+            <V2Button onClick={reset}>Try again</V2Button>
+            <V2ButtonLink href="/" variant="ghost">
+              Back to Home
+            </V2ButtonLink>
+          </div>
         </div>
-        <button type="button" className="post-btn" style={{ width: 'auto', padding: '13px 28px' }} onClick={reset}>
-          Try again
-        </button>
-      </div>
-    </div>
+      </main>
+    </V2Theme>
   );
 }

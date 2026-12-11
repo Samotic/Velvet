@@ -1,111 +1,68 @@
 'use client';
 
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { TastePicker } from '@/components/home/TastePicker';
-import { FriendsActivity } from '@/components/home/FriendsActivity';
 import { useToast } from '@/components/Toast';
-import { EmptyState } from '@/components/ui/States';
 import { Reveal } from '@/components/ui/Reveal';
-import { V2Button } from '@/components/v2/Button';
-import { V2Chip } from '@/components/v2/Chip';
+import { V2ButtonLink } from '@/components/v2/Button';
 import { useEnabledTypes } from '@/components/v2/useEnabledTypes';
 import { useRailColumns } from '@/components/v2/useRailColumns';
+import { useSavedKeys } from '@/components/v2/useSaved';
 import { browse, getAiPicks } from '@/lib/catalog';
-import type { CatalogSummary, ContentType } from '@/lib/contentTypes';
+import type { CatalogSummary } from '@/lib/contentTypes';
 import { dismissItem, getFeed, type FeedItem, type FeedResponse } from '@/lib/feed';
-import { isTypeFilter, type TypeFilterId } from '@/lib/homeFilters';
-import { orderByRatingAndRecency, planRails, widelyLoved, type RailInput } from '@/lib/v2/homeRails';
+import { planRails, type RailInput } from '@/lib/v2/homeRails';
 
 import './home.css';
 
-import { GameRow, gamesPerRow } from './GameRow';
+import { FeaturedTitle } from './FeaturedTitle';
+import { FriendsList } from './FriendsList';
 import { PosterRow } from './PosterRow';
 import { RailHeader } from './RailHeader';
-import { RankedRow } from './RankedRow';
-import { TonightHero } from './TonightHero';
 import { fromFeed, homeKey, type HomeItem } from './types';
 
 /** `undefined` while loading, `null` when the source failed. */
 type Source<T> = T | null | undefined;
 
-const FILTER_TYPE: Record<TypeFilterId, ContentType | null> = {
-  all: null,
-  movies: 'movie',
-  series: 'series',
-  games: 'game',
-};
-
-const CHIPS: { id: TypeFilterId; label: string; tone?: ContentType }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'movies', label: 'Films', tone: 'movie' },
-  { id: 'series', label: 'Series', tone: 'series' },
-  { id: 'games', label: 'Games', tone: 'game' },
-];
-
-const GRID_TITLE: Record<TypeFilterId, string> = {
-  all: 'Browse everything',
-  movies: 'Browse films',
-  series: 'Browse series',
-  games: 'Browse games',
-};
-
-/** The browse grid opens at four rows; "Show more" adds four at a time. */
-const GRID_ROWS = 4;
-
 /**
- * The feed's "popular" rail is built from ratings made on Velvet. Its own
- * title, "Widely loved", sat beside "Widely loved this week" (trending titles
- * ranked by score) and read as the same rail twice, so it is labelled by where
- * its signal comes from. Its titles and reason line are the API's, unchanged.
+ * The feed's "popular" rail is built from ratings made on Velvet; its own
+ * title, "Widely loved", read as a repeat of "Popular this week".
  */
 const FEED_TITLE: Partial<Record<string, string>> = { popular: 'Loved on Velvet' };
 
-type RailKind = 'poster' | 'ranked' | 'games';
 interface HomeRail extends RailInput<HomeItem> {
-  kind: RailKind;
   title: string;
   reason?: string;
 }
 
 /**
- * The v2 home page.
+ * Home, in the reference's order:
  *
- * Rail priority, which is also the de-duplication order (a title shown in one
- * place is excluded from everything below it):
+ *   1. one featured title (the top AI pick, else the top trending title)
+ *   2. "Popular this week": one row of trending titles
+ *   3. "From your friends": a few readable entries
+ *   4. the personal discovery rows that already existed (the feed's rails,
+ *      "Picked for your taste", games), each one row, below the fold
  *
- *   1. the hero's featured title and its three fanned posters
- *   2. the personal feed rails, in the order the API ranks them
- *   3. "Picked for your taste", the AI picks the hero did not use
- *   4. "Widely loved this week", ranked
- *   5. "Games to play", landscape
- *   then the browse grid, which de-duplicates against all of the above but is
- *   not a rail, so the five-title floor does not apply to it.
+ * Filters, sorting and the full catalogue live on Discover (/search), and
+ * statistics on the profile, so Home stays a short read.
+ *
+ * Titles appear once: each section excludes what a section above it showed,
+ * in the order listed, and a personal row with fewer than five titles left
+ * after that is hidden (the fullest one is always kept).
  */
 export function V2Home() {
-  const params = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
   const toast = useToast();
   const columns = useRailColumns();
   const enabled = useEnabledTypes();
-
-  const raw = params.get('filter') ?? 'all';
-  let filter: TypeFilterId = isTypeFilter(raw) ? raw : 'all';
-  if (filter === 'games' && !enabled.game) filter = 'all';
-  const only = FILTER_TYPE[filter];
-  useEffect(() => setGridRows(GRID_ROWS), [filter]);
+  const saved = useSavedKeys();
 
   const [feed, setFeed] = useState<Source<FeedResponse>>(undefined);
   const [picks, setPicks] = useState<Source<HomeItem[]>>(undefined);
   const [trending, setTrending] = useState<Source<CatalogSummary[]>>(undefined);
   const [games, setGames] = useState<Source<CatalogSummary[]>>(undefined);
-  const [typed, setTyped] = useState<Source<CatalogSummary[]>>(undefined);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
-  const [gridRows, setGridRows] = useState(GRID_ROWS);
-
-  /* --- sources ----------------------------------------------------------- */
 
   useEffect(() => {
     const c = new AbortController();
@@ -125,24 +82,12 @@ export function V2Home() {
     return () => c.abort();
   }, [enabled.game]);
 
-  // A single-type grid comes from the API filtered at source, not from the
-  // mixed list, which holds only a slice of each type.
-  useEffect(() => {
-    if (filter === 'all') return setTyped(undefined);
-    if (filter === 'games') return setTyped(games);
-    const c = new AbortController();
-    setTyped(undefined);
-    browse({ filter, signal: c.signal }).then(setTyped, () => !c.signal.aborted && setTyped(null));
-    return () => c.abort();
-  }, [filter, games]);
-
   /* --- "Not for me" -------------------------------------------------------- */
 
   const dismiss = useCallback(
     async (item: FeedItem) => {
       const k = `${item.contentType}:${item.contentId}`;
-      // Optimistic: the card goes at once. A dismissal that waits on a round
-      // trip feels like the button did nothing, and people press it again.
+      // Optimistic: the card goes at once, or people press it again.
       setDismissed((prev) => new Set(prev).add(k));
       try {
         await dismissItem({ contentId: item.contentId, contentType: item.contentType, title: item.title });
@@ -161,27 +106,29 @@ export function V2Home() {
 
   /* --- the plan ------------------------------------------------------------ */
 
-  const settled = feed !== undefined && picks !== undefined && trending !== undefined && games !== undefined;
-
   const plan = useMemo(() => {
-    if (!settled) return null;
-    // A single row of two or three looks thin on a phone, so narrow screens get two.
+    // One row of two or three posters looks thin on a phone, so narrow screens get two rows.
     const row = columns <= 3 ? columns * 2 : columns;
-    const keep = (i: HomeItem) =>
-      enabled[i.summary.type] && (!only || i.summary.type === only) && !dismissed.has(homeKey(i));
+    const keep = (i: HomeItem) => enabled[i.summary.type] && !dismissed.has(homeKey(i));
     const wrap = (xs: CatalogSummary[] | null | undefined): HomeItem[] => (xs ?? []).map((summary) => ({ summary }));
 
     const pickItems = (picks ?? []).filter(keep);
-    const orderedTrending = wrap(orderByRatingAndRecency(trending ?? [])).filter(keep);
-    const heroSource = [...pickItems, ...orderedTrending].filter((i) => i.summary.posterUrl);
-    const lead = heroSource[0] ?? null;
-    const fan = heroSource.slice(1, 4);
-    const heroKeys = [lead, ...fan].filter(Boolean).map((i) => homeKey(i as HomeItem));
+    const trendItems = wrap(trending).filter(keep);
+
+    // The featured title needs artwork; it waits for picks so it does not
+    // swap from a trending title to a pick a moment after the page draws.
+    const lead =
+      picks === undefined || trending === undefined
+        ? null
+        : ([...pickItems, ...trendItems].find((i) => i.summary.posterUrl) ?? null);
+    const taken = new Set(lead ? [homeKey(lead)] : []);
+
+    const popular = trendItems.filter((i) => !taken.has(homeKey(i))).slice(0, row);
+    popular.forEach((i) => taken.add(homeKey(i)));
 
     const rails: HomeRail[] = [
       ...(feed?.rails ?? []).map((r) => ({
         id: `feed-${r.id}`,
-        kind: 'poster' as const,
         title: FEED_TITLE[r.kind] ?? r.title,
         reason: r.reason,
         items: r.items.map(fromFeed).filter(keep),
@@ -189,142 +136,93 @@ export function V2Home() {
       })),
       {
         id: 'picks',
-        kind: 'poster',
         title: 'Picked for your taste',
         reason: 'From the genres you told Velvet you love.',
         items: pickItems,
-        take: row,
-      },
-      {
-        id: 'loved',
-        kind: 'ranked',
-        title: 'Widely loved this week',
-        reason: 'This week’s trending titles, ranked by how highly people rate them.',
-        items: wrap(widelyLoved(trending ?? [])).filter(keep),
         take: row,
       },
       ...(enabled.game
         ? [
             {
               id: 'games',
-              kind: 'games' as const,
               title: 'Games to play',
               reason: 'What players are picking up right now.',
               items: wrap(games).filter(keep),
-              take: gamesPerRow(columns) * 2,
+              take: row,
             },
           ]
         : []),
     ];
 
-    const { rails: shown, claimed } = planRails(rails, homeKey, heroKeys);
+    const settled = feed !== undefined && picks !== undefined && games !== undefined;
+    const shown = settled ? planRails(rails, homeKey, taken).rails : [];
     const byId = new Map(rails.map((r) => [r.id, r]));
-
-    const gridBase = filter === 'all' ? orderedTrending : wrap(typed).filter(keep);
-    const gridAll = gridBase.filter((i) => !claimed.has(homeKey(i)));
-    // Whole rows only, so the last row never ends in an empty slot.
-    const grid = gridAll.length > columns ? gridAll.slice(0, gridAll.length - (gridAll.length % columns)) : gridAll;
 
     return {
       lead,
-      fan,
+      leadReason: lead && pickItems[0] === lead ? lead.reason : undefined,
+      popular,
+      popularLoading: trending === undefined,
+      catalogueDown: trending === null,
       rails: shown.map((s) => ({ ...byId.get(s.id)!, items: s.items })),
-      grid,
-      gridLoading: filter !== 'all' && typed === undefined,
-      catalogueDown: trending === null && (filter === 'all' || typed === null),
+      railsLoading: !settled,
     };
-  }, [settled, feed, picks, trending, games, typed, filter, only, enabled, dismissed, columns]);
+  }, [feed, picks, trending, games, enabled, dismissed, columns]);
 
   /* --- render ---------------------------------------------------------------- */
 
   if (feed?.needsSeeding) return <TastePicker onSeeded={setFeed} />;
 
-  const setFilter = (id: TypeFilterId) =>
-    router.replace(id === 'all' ? pathname : `${pathname}?filter=${id}`, { scroll: false });
-
   return (
     <div className="v2-home">
-      <TonightHero lead={plan?.lead ?? null} fan={plan?.fan ?? []} />
+      <FeaturedTitle lead={plan.lead} reason={plan.leadReason} />
 
-      <div className="v2-chips" role="group" aria-label="Show">
-        {CHIPS.filter((c) => c.id !== 'games' || enabled.game).map((c) => (
-          <V2Chip key={c.id} tone={c.tone} pressed={filter === c.id} onClick={() => setFilter(c.id)}>
-            {c.label}
-          </V2Chip>
-        ))}
-      </div>
+      <section className="v2-section" aria-labelledby="rail-popular">
+        <RailHeader id="rail-popular" title="Popular this week" link={{ href: '/search', label: 'Discover more' }} />
+        {plan.popularLoading ? (
+          <RowSkeleton columns={columns} />
+        ) : plan.popular.length > 0 ? (
+          <PosterRow items={plan.popular} columns={columns} saved={saved} />
+        ) : (
+          <div className="v2-empty">
+            <p>
+              <b>{plan.catalogueDown ? 'The catalogue is unavailable.' : 'Nothing here yet.'}</b>
+              {plan.catalogueDown ? ' Velvet can’t reach it right now. Try again in a moment.' : ''}
+            </p>
+            <V2ButtonLink href="/ai" variant="ghost" size="sm">
+              Ask the AI Advisor
+            </V2ButtonLink>
+          </div>
+        )}
+      </section>
 
-      {!plan ? (
-        <RailSkeleton columns={columns} />
+      <section className="v2-section" aria-labelledby="rail-friends">
+        <FriendsList />
+      </section>
+
+      {plan.railsLoading ? (
+        <section className="v2-section" aria-busy="true" aria-label="Loading">
+          <div className="v2-skeleton" style={{ height: 30, width: 260, marginBottom: 18 }} />
+          <RowSkeleton columns={columns} />
+        </section>
       ) : (
-        plan.rails.map((rail, i) => (
-          <Reveal as="section" key={rail.id} className="v2-rail">
-            <RailHeader num={i + 1} id={`rail-${rail.id}`} title={rail.title} reason={rail.reason} />
-            {rail.kind === 'ranked' ? (
-              <RankedRow items={rail.items} columns={columns} />
-            ) : rail.kind === 'games' ? (
-              <GameRow items={rail.items} columns={columns} />
-            ) : (
-              <PosterRow items={rail.items} columns={columns} onDismiss={dismiss} />
-            )}
+        plan.rails.map((rail) => (
+          <Reveal as="section" key={rail.id} className="v2-section">
+            <RailHeader id={`rail-${rail.id}`} title={rail.title} reason={rail.reason} />
+            <PosterRow items={rail.items} columns={columns} onDismiss={dismiss} saved={saved} />
           </Reveal>
         ))
       )}
-
-      {plan && (
-        <section className="v2-rail" aria-labelledby="rail-grid">
-          <RailHeader num={plan.rails.length + 1} id="rail-grid" title={GRID_TITLE[filter]} />
-          {plan.gridLoading ? (
-            <RailSkeleton columns={columns} rows={2} bare />
-          ) : plan.grid.length > 0 ? (
-            <>
-              <PosterRow items={plan.grid.slice(0, columns * gridRows)} columns={columns} />
-              {plan.grid.length > columns * gridRows && (
-                <div className="v2-more">
-                  <V2Button variant="ghost" onClick={() => setGridRows((r) => r + GRID_ROWS)}>
-                    Show more
-                  </V2Button>
-                </div>
-              )}
-            </>
-          ) : plan.catalogueDown ? (
-            <EmptyState
-              icon="◎"
-              title="Catalogue unavailable"
-              text="Velvet can't reach its catalogue right now. Try again in a moment."
-              action={{ label: 'Ask the advisor', href: '/ai' }}
-            />
-          ) : (
-            <EmptyState
-              icon="◷"
-              title="You've seen everything here"
-              text="Every title in this view is already in a rail above."
-              action={{ label: 'Show everything', href: '/' }}
-            />
-          )}
-        </section>
-      )}
-
-      <Reveal as="section" className="v2-rail v2-legacy">
-        <FriendsActivity />
-      </Reveal>
     </div>
   );
 }
 
-function RailSkeleton({ columns, rows = 1, bare = false }: { columns: number; rows?: number; bare?: boolean }) {
-  const body = (
+function RowSkeleton({ columns }: { columns: number }) {
+  return (
     <div className="rail v2-row" aria-hidden>
-      {Array.from({ length: columns * rows }, (_, i) => (
+      {Array.from({ length: columns }, (_, i) => (
         <div key={i} className="v2-skeleton v2-skel-poster" />
       ))}
     </div>
-  );
-  if (bare) return body;
-  return (
-    <section className="v2-rail" aria-busy="true" aria-label="Loading">
-      <div className="v2-skeleton" style={{ height: 34, width: 280, marginBottom: 18 }} />
-      {body}
-    </section>
   );
 }
