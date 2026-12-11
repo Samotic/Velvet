@@ -97,36 +97,72 @@ export function Reviews({
     return true;
   }
 
-  async function likeReview(r: Review) {
-    if (needSignIn('like reviews')) return;
-    const want = !r.likedByMe;
-    patch(r.id, (x) => ({ ...x, likedByMe: want, likeCount: x.likeCount + (want ? 1 : -1) }));
+  /**
+   * One like request per review or reply at a time, and the last click wins.
+   *
+   * Firing a request per click let fast clicks race: on a real network the
+   * second request could land before the first, leaving the server on the
+   * opposite state to the button. Clicks while a request is out only update
+   * the wanted state; when the request returns, a different wanted state is
+   * sent next, so the server always ends where the button shows.
+   */
+  const likeQueue = useRef(new Map<string, { want: boolean; base: { liked: boolean; count: number } }>());
+
+  async function queueLike(
+    key: string,
+    current: { liked: boolean; count: number },
+    apply: (liked: boolean, count: number) => void,
+    send: (liked: boolean) => Promise<{ liked: boolean; likeCount: number }>,
+  ) {
+    const want = !current.liked;
+    apply(want, Math.max(0, current.count + (want ? 1 : -1)));
+    const running = likeQueue.current.get(key);
+    if (running) {
+      running.want = want;
+      return;
+    }
+    const entry = { want, base: current };
+    likeQueue.current.set(key, entry);
     try {
-      const { liked, likeCount } = await setReviewLike(r.id, want);
-      patch(r.id, (x) => ({ ...x, likedByMe: liked, likeCount }));
+      for (;;) {
+        const target = entry.want;
+        const res = await send(target);
+        entry.base = { liked: res.liked, count: res.likeCount };
+        if (entry.want === target) {
+          apply(res.liked, res.likeCount);
+          break;
+        }
+      }
     } catch (err) {
-      patch(r.id, (x) => ({ ...x, likedByMe: r.likedByMe, likeCount: r.likeCount }));
+      apply(entry.base.liked, entry.base.count);
       toast.bad(message(err, 'Could not update that like'));
+    } finally {
+      likeQueue.current.delete(key);
     }
   }
 
-  async function likeReply(r: Review, rep: ReviewReply) {
+  function likeReview(r: Review) {
+    if (needSignIn('like reviews')) return;
+    void queueLike(
+      `review:${r.id}`,
+      { liked: r.likedByMe, count: r.likeCount },
+      (liked, likeCount) => patch(r.id, (x) => ({ ...x, likedByMe: liked, likeCount })),
+      (liked) => setReviewLike(r.id, liked),
+    );
+  }
+
+  function likeReply(r: Review, rep: ReviewReply) {
     if (needSignIn('like replies')) return;
-    const was = !!rep.likedByMe;
-    const count = rep.likeCount ?? 0;
-    const setRep = (liked: boolean, likeCount: number) =>
-      patch(r.id, (x) => ({
-        ...x,
-        replies: x.replies.map((y) => (y.id === rep.id ? { ...y, likedByMe: liked, likeCount } : y)),
-      }));
-    setRep(!was, count + (was ? -1 : 1));
-    try {
-      const res = await setReplyLike(r.id, rep.id, !was);
-      setRep(res.liked, res.likeCount);
-    } catch (err) {
-      setRep(was, count);
-      toast.bad(message(err, 'Could not update that like'));
-    }
+    void queueLike(
+      `reply:${rep.id}`,
+      { liked: !!rep.likedByMe, count: rep.likeCount ?? 0 },
+      (liked, likeCount) =>
+        patch(r.id, (x) => ({
+          ...x,
+          replies: x.replies.map((y) => (y.id === rep.id ? { ...y, likedByMe: liked, likeCount } : y)),
+        })),
+      (liked) => setReplyLike(r.id, rep.id, liked),
+    );
   }
 
   async function runConfirm() {
@@ -190,8 +226,8 @@ export function Reviews({
               key={r.id}
               review={r}
               me={me}
-              onLike={() => void likeReview(r)}
-              onLikeReply={(rep) => void likeReply(r, rep)}
+              onLike={() => likeReview(r)}
+              onLikeReply={(rep) => likeReply(r, rep)}
               onReplaced={replace}
               onEdited={onChanged}
               onAskDelete={() => setConfirm({ kind: 'review', review: r })}
