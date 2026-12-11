@@ -212,12 +212,68 @@ export async function toggleReviewLike(
   return result;
 }
 
-export async function replyToReview(reviewId: string, text: string): Promise<Review> {
+/**
+ * Posts a reply. `clientKey` identifies this one composed reply: send the
+ * same key on a retry or a double-click and the server answers with the reply
+ * it already stored instead of storing a second copy.
+ */
+export async function replyToReview(reviewId: string, text: string, clientKey?: string): Promise<Review> {
   const { review } = await api.post<{ review: Review }>(`/api/reviews/${reviewId}/reply`, {
     text,
+    ...(clientKey ? { clientKey } : {}),
   });
   announce();
   return review;
+}
+
+/** Sets a like on a review to an explicit state; repeating it changes nothing. */
+export async function setReviewLike(
+  reviewId: string,
+  liked: boolean,
+): Promise<{ liked: boolean; likeCount: number }> {
+  const result = await api.post<{ liked: boolean; likeCount: number }>(`/api/reviews/${reviewId}/like`, {
+    liked,
+  });
+  announce();
+  return result;
+}
+
+/** Sets a like on one reply. */
+export function setReplyLike(
+  reviewId: string,
+  replyId: string,
+  liked: boolean,
+): Promise<{ liked: boolean; likeCount: number }> {
+  return api.post<{ liked: boolean; likeCount: number }>(
+    `/api/reviews/${reviewId}/replies/${replyId}/like`,
+    { liked },
+  );
+}
+
+/** The author edits their review's text. The star rating is not touched. */
+export async function editReview(reviewId: string, text: string): Promise<Review> {
+  const { review } = await api.patch<{ review: Review }>(`/api/reviews/${reviewId}`, { text });
+  announce();
+  return review;
+}
+
+/** The author deletes their review's text. The star rating stays. */
+export async function deleteReview(reviewId: string): Promise<{ deleted: boolean; keptReplies: number }> {
+  const result = await api.del<{ deleted: boolean; keptReplies: number }>(`/api/reviews/${reviewId}`);
+  announce();
+  return result;
+}
+
+export function editReply(reviewId: string, replyId: string, text: string): Promise<Review> {
+  return api
+    .patch<{ review: Review }>(`/api/reviews/${reviewId}/replies/${replyId}`, { text })
+    .then((r) => r.review);
+}
+
+export function deleteReply(reviewId: string, replyId: string): Promise<Review> {
+  return api
+    .del<{ review: Review }>(`/api/reviews/${reviewId}/replies/${replyId}`)
+    .then((r) => r.review);
 }
 
 /* ------------------------------- watchlist ------------------------------- */

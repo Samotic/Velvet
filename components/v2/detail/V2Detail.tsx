@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { AiOpinion } from '@/components/detail/AiOpinion';
-import { ReviewList } from '@/components/detail/ReviewList';
 import { Bookmark, BookmarkFilled, Share, StarFilled } from '@/components/icons';
 import { useToast } from '@/components/Toast';
 import CatalogImage from '@/components/ui/CatalogImage';
@@ -26,6 +25,7 @@ import '../home/home.css';
 import './detail.css';
 
 import { RatingPanel } from './RatingPanel';
+import { Reviews } from './Reviews';
 
 /**
  * One title, whatever its kind: films, series and games share this screen,
@@ -226,7 +226,7 @@ export function V2Detail({ type, id }: { type: ContentType; id: string }) {
 
       <hr className="v2-rule" />
 
-      <RatingPanel ref={panel} item={item} onSaved={bump} />
+      <RatingPanel ref={panel} item={item} onSaved={bump} reloadKey={refreshKey} />
 
       {item.cast.length > 0 && (
         <Reveal as="section" className="v2-section" aria-labelledby="cast-title">
@@ -253,8 +253,8 @@ export function V2Detail({ type, id }: { type: ContentType; id: string }) {
         <AiOpinion item={item} />
       </Reveal>
 
-      <Reveal as="section" className="v2-section v2-legacy-block">
-        <ReviewList contentId={item.id} contentType={item.type} refreshKey={refreshKey} />
+      <Reveal className="v2-section">
+        <Reviews contentId={item.id} contentType={item.type} refreshKey={refreshKey} onChanged={bump} />
       </Reveal>
 
       {similar.length > 0 && (
