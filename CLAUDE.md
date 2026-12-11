@@ -214,19 +214,21 @@ screen, the same state the tab row drives, so nav and tabs always agree.
 
 ## v2 — the redesign scope (branch `redesign-light`)
 
-A second design system lives beside the one above, in `components/v2/`. It
-exists so the redesigned screens can change without the sign-in screens moving
-a pixel.
+A second design system lives beside the one above, in `components/v2/`, and
+every screen now runs on it: the app behind the nav through `<V2Theme>`, and
+the `(auth)` screens through `.v2-auth`.
 
-**`/signin` and `/signup` must never change**, and neither may anything they
-import: `app/layout.tsx`, `app/globals.css`, `app/(auth)/layout.tsx`, `Toast`,
-`Ripple`, `States`, `CatalogImage`, `PosterWall`, `GoogleButton`,
-`AuthProvider`, `lib/api.ts`, `lib/auth*.ts`, `lib/catalog.ts`,
-`lib/contentTypes.ts`, `lib/homeFilters.ts`, `lib/images.ts`,
-`lib/ratings.ts`, `lib/session*.ts`, `lib/socket.ts`, `middleware.ts`, the
-Tailwind / PostCSS / Next configs and the icon files in `app/`. v2 code may
-*import* these; it never edits them. Where v2 needs different behaviour (image
-sizes, for instance), it gets its own module.
+**The sign-in screens change colour only — never layout, fields or flow.**
+`/signin`, `/signup`, `/forgot-password`, `/reset-password`, `/verify-email`
+and `/auth/callback` take the warm palette from `components/v2/auth.css`,
+applied by the `v2-auth` class on the `(auth)` layout's `<main>`. That file
+restates the old tokens at that element and restyles the shared form pieces
+(fields, the red button, links, the error box); it does not restate fonts,
+spacing or the gutter, and it must not start to. The Google button stays white
+with Google's mark. Their markup, `lib/auth*.ts`, `lib/session*.ts`,
+`AuthProvider`, `GoogleButton` and `middleware.ts` are behaviour, and a
+redesign does not touch them. When this was done every element's box and font
+was measured with the class on and off at 1440 and 390px: none moved.
 
 - **Every v2 rule is scoped under `.v2-theme`**, tokens included: no `:root`,
   no `html`/`body`, no bare element selectors. The App Router keeps a page's

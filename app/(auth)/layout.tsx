@@ -1,3 +1,5 @@
+import '@/components/v2/auth.css';
+
 /**
  * The auth shell: nothing at all.
  *
@@ -7,7 +9,10 @@
  * screen belonging to someone who has not signed in yet.
  *
  * Each page owns its own full-height layout (`.auth-screen`, `.onb`).
+ *
+ * `.v2-auth` gives these screens the warm v2 palette — colours and form styling
+ * only; see components/v2/auth.css.
  */
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
-  return <main className="auth-main">{children}</main>;
+  return <main className="auth-main v2-auth">{children}</main>;
 }
