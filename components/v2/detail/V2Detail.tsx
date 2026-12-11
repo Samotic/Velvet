@@ -122,9 +122,13 @@ export function V2Detail({ type, id }: { type: ContentType; id: string }) {
     const el = panel.current;
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // A saved rating shows as a summary: Rate opens it for editing first.
+    el.querySelector<HTMLElement>('[data-rate-edit]')?.click();
     // Land on the chosen star (or the first), the group's one tab stop.
-    const star = el.querySelector<HTMLElement>('[role="radio"][tabindex="0"]') ?? el;
-    star.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      const star = el.querySelector<HTMLElement>('[role="radio"][tabindex="0"]') ?? el;
+      star.focus({ preventScroll: true });
+    });
   }
 
   async function share() {
