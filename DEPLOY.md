@@ -265,3 +265,4 @@ the feature is broken.
   encryption; anyone with database access can read them.
 - Signing out clears the token in the browser but does not revoke it
   server-side. A copied token stays valid until it expires (7 days).
+
