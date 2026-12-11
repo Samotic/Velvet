@@ -10,6 +10,13 @@ import { userStats } from '../services/stats';
 import { checkViewById, PRIVATE_MESSAGE, visibleAuthors } from '../services/visibility';
 import { fail, ok } from '../utils/http';
 import { notify } from '../utils/notify';
+import {
+  findDuplicateReply,
+  isListedReview,
+  reviewTextUpdate,
+  sortReviews,
+  type ReviewSortKey,
+} from '../services/reviewRules';
 import { distribution, review as toReview } from '../utils/serialize';
 import { clean, isContentType, isObjectId, isRatingValue, str } from '../utils/validation';
 
@@ -38,14 +45,38 @@ export async function upsert(req: Request, res: Response): Promise<Response> {
     if (!isContentType(contentType)) return fail(res, 'Unrecognised content type', 422);
     if (!isRatingValue(rating)) return fail(res, 'A rating is a whole number from 1 to 5', 422);
 
+    const key = { userId: req.user!.userId, contentId, contentType };
+
+    /**
+     * The review text goes through the same rule as the review's own Edit and
+     * Delete, so "Edited", the publish time and the placeholder that keeps
+     * other people's replies agree whichever screen changed it. A body with no
+     * `review` at all leaves the text alone rather than wiping it.
+     */
+    let reviewFields = {};
+    if (body.review !== undefined) {
+      const prev = await Rating.findOne(key).select('review reviewedAt reviewEditedAt reviewDeletedAt replies').lean();
+      reviewFields = reviewTextUpdate(
+        {
+          review: prev?.review ?? '',
+          reviewedAt: prev?.reviewedAt ?? null,
+          reviewEditedAt: prev?.reviewEditedAt ?? null,
+          reviewDeletedAt: prev?.reviewDeletedAt ?? null,
+          replyCount: prev?.replies?.length ?? 0,
+        },
+        clean(body.review, 5000),
+        new Date(),
+      );
+    }
+
     const doc = await Rating.findOneAndUpdate(
-      { userId: req.user!.userId, contentId, contentType },
+      key,
       {
         $set: {
           contentTitle: str(body.contentTitle),
           poster: typeof body.poster === 'string' ? body.poster : null,
           rating,
-          review: clean(body.review, 5000),
+          ...reviewFields,
           runtimeMinutes: typeof body.runtimeMinutes === 'number' ? body.runtimeMinutes : null,
           genres: Array.isArray(body.genres)
             ? body.genres.filter((g): g is string => typeof g === 'string')
@@ -227,9 +258,16 @@ export async function contentReviews(req: Request, res: Response): Promise<Respo
     const { type, id } = req.params;
     if (!isContentType(type)) return fail(res, 'Unrecognised content type', 422);
 
-    const rows = await Rating.find({ contentId: id, contentType: type })
+    // Written reviews only — a star-only rating belongs in the community score,
+    // not in a list of empty review cards — plus deleted reviews that still
+    // hold other people's replies.
+    const rows = await Rating.find({
+      contentId: id,
+      contentType: type,
+      $or: [{ review: { $nin: ['', null] } }, { reviewDeletedAt: { $ne: null }, 'replies.0': { $exists: true } }],
+    })
       .sort({ createdAt: -1 })
-      .limit(100)
+      .limit(200)
       .populate('userId', AUTHOR)
       .populate('replies.userId', AUTHOR);
 
@@ -252,14 +290,18 @@ export async function contentReviews(req: Request, res: Response): Promise<Respo
     const allowed = await visibleAuthors(viewer, rows.map(authorOf));
     const visible = rows.filter((r) => allowed.has(authorOf(r)));
 
-    let reviews = visible.map((r) => toReview(r.toObject(), viewer));
+    const listed = visible.filter((r) =>
+      isListedReview({ review: r.review, reviewDeletedAt: r.reviewDeletedAt, replyCount: r.replies.length }),
+    );
 
-    // Sorting by popularity happens here rather than in Mongo: `likes` is an
-    // array, so ordering by its length would need an aggregation pipeline for
-    // what is at most a hundred rows.
-    if (str(req.query.sort) === 'liked') {
-      reviews = reviews.sort((a, b) => Number(b.likeCount) - Number(a.likeCount));
-    }
+    // Sorted here rather than in Mongo: "most liked" orders by an array's
+    // length and "most recent" by publish time, which falls back to createdAt
+    // on older rows — both would need an aggregation for at most 200 rows.
+    const sort: ReviewSortKey = str(req.query.sort) === 'liked' ? 'liked' : 'recent';
+    const reviews = sortReviews(
+      listed.map((r) => toReview(r.toObject(), viewer) as ReturnType<typeof toReview> & { publishedAt: Date; likeCount: number }),
+      sort,
+    ).slice(0, 100);
 
     return ok(res, { reviews });
   } catch (err) {
@@ -268,15 +310,24 @@ export async function contentReviews(req: Request, res: Response): Promise<Respo
   }
 }
 
-/** POST /api/reviews/:id/like — toggles, and reports the resulting state. */
+/**
+ * POST /api/reviews/:id/like — `{ liked: true | false }` sets the state.
+ *
+ * An explicit state, not a toggle: a double-click on a toggle likes and then
+ * immediately unlikes, and a retried request flips it back. Setting is
+ * idempotent, so repeats land where the user meant. A body with no `liked`
+ * still toggles, for any client written against the old contract.
+ */
 export async function toggleLike(req: Request, res: Response): Promise<Response> {
   try {
     const id = req.params.id;
     if (!isObjectId(id)) return fail(res, 'Review not found', 404);
 
     const me = new Types.ObjectId(req.user!.userId);
-    const doc = await Rating.findById(id).select('likes userId contentTitle contentId contentType');
+    const doc = await Rating.findById(id).select('likes userId contentTitle contentId contentType review reviewDeletedAt');
     if (!doc) return fail(res, 'Review not found', 404);
+    if (String(doc.userId) === req.user!.userId) return fail(res, "You can't like your own review", 422);
+    if (!doc.review) return fail(res, 'That review was deleted', 410);
 
     /**
      * You cannot like what you are not allowed to read.
@@ -289,16 +340,16 @@ export async function toggleLike(req: Request, res: Response): Promise<Response>
     const view = await checkViewById(req.user!.userId, String(doc.userId));
     if (!view.ok) return fail(res, PRIVATE_MESSAGE, 403);
 
-    const liked = doc.likes.some((l) => String(l) === req.user!.userId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const had = doc.likes.some((l) => String(l) === req.user!.userId);
+    const want = typeof body.liked === 'boolean' ? body.liked : !had;
 
-    // The server decides the resulting state rather than trusting a client
-    // "like"/"unlike" intent, so two tabs can't drive it out of step.
-    await Rating.updateOne(
-      { _id: id },
-      liked ? { $pull: { likes: me } } : { $addToSet: { likes: me } },
-    );
+    // Conditional on the current state, so only a real transition notifies.
+    const changed = want
+      ? await Rating.updateOne({ _id: id, likes: { $ne: me } }, { $addToSet: { likes: me } })
+      : await Rating.updateOne({ _id: id, likes: me }, { $pull: { likes: me } });
 
-    if (!liked) {
+    if (want && changed.modifiedCount === 1) {
       await notify({
         userId: doc.userId,
         type: 'review_like',
@@ -309,7 +360,8 @@ export async function toggleLike(req: Request, res: Response): Promise<Response>
       });
     }
 
-    return ok(res, { liked: !liked, likeCount: doc.likes.length + (liked ? -1 : 1) });
+    const fresh = await Rating.findById(id).select('likes').lean();
+    return ok(res, { liked: want, likeCount: fresh?.likes?.length ?? 0 });
   } catch (err) {
     console.error('toggleLike error:', err);
     return fail(res, 'Could not update that like', 500);
@@ -322,8 +374,10 @@ export async function reply(req: Request, res: Response): Promise<Response> {
     const id = req.params.id;
     if (!isObjectId(id)) return fail(res, 'Review not found', 404);
 
-    const text = clean((req.body ?? {}).text, 1000);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const text = clean(body.text, 1000);
     if (!text) return fail(res, 'Write something first', 422);
+    const clientKey = typeof body.clientKey === 'string' && /^[\w-]{8,64}$/.test(body.clientKey) ? body.clientKey : null;
 
     /**
      * Checked before the write, not after.
@@ -333,17 +387,36 @@ export async function reply(req: Request, res: Response): Promise<Response> {
      * and a rejection afterwards would have left the text in the document.
      * The extra read is the cost of the write being conditional.
      */
-    const target = await Rating.findById(id).select('userId').lean();
+    const target = await Rating.findById(id).select('userId review replies').lean();
     if (!target) return fail(res, 'Review not found', 404);
+    if (!target.review) return fail(res, 'That review was deleted', 410);
 
     const view = await checkViewById(req.user!.userId, String(target.userId));
     if (!view.ok) return fail(res, PRIVATE_MESSAGE, 403);
 
-    const doc = await Rating.findByIdAndUpdate(
-      id,
+    /**
+     * A double-click, an Enter key that also clicks Send, or a retry after a
+     * slow response used to store the reply twice. The client sends one key
+     * per composed reply; the same key — or, without one, the same text from
+     * the same person seconds ago — answers with the reply already stored.
+     */
+    const now = new Date();
+    const dup = findDuplicateReply(target.replies ?? [], req.user!.userId, text, clientKey, now);
+    if (dup) {
+      const current = await Rating.findById(id).populate('userId', AUTHOR).populate('replies.userId', AUTHOR);
+      if (!current) return fail(res, 'Review not found', 404);
+      return ok(res, { review: toReview(current.toObject(), req.user!.userId), duplicate: true });
+    }
+
+    // The key is also part of the write's filter, so two copies of the same
+    // post racing each other cannot both push.
+    const doc = await Rating.findOneAndUpdate(
+      clientKey
+        ? { _id: id, replies: { $not: { $elemMatch: { userId: new Types.ObjectId(req.user!.userId), clientKey } } } }
+        : { _id: id },
       {
         $push: {
-          replies: { userId: new Types.ObjectId(req.user!.userId), text, createdAt: new Date() },
+          replies: { userId: new Types.ObjectId(req.user!.userId), text, createdAt: now, clientKey, likes: [] },
         },
       },
       { new: true },
@@ -351,7 +424,11 @@ export async function reply(req: Request, res: Response): Promise<Response> {
       .populate('userId', AUTHOR)
       .populate('replies.userId', AUTHOR);
 
-    if (!doc) return fail(res, 'Review not found', 404);
+    if (!doc) {
+      const current = await Rating.findById(id).populate('userId', AUTHOR).populate('replies.userId', AUTHOR);
+      if (!current) return fail(res, 'Review not found', 404);
+      return ok(res, { review: toReview(current.toObject(), req.user!.userId), duplicate: true });
+    }
 
     await notify({
       userId: doc.userId,
@@ -366,5 +443,173 @@ export async function reply(req: Request, res: Response): Promise<Response> {
   } catch (err) {
     console.error('reply error:', err);
     return fail(res, 'Could not post that reply', 500);
+  }
+}
+
+/* --------------------------- edit and delete ---------------------------- */
+
+const ownerOnly = 'Only the author can change this';
+
+async function loadForViewer(id: string, viewer: string) {
+  const doc = await Rating.findById(id).populate('userId', AUTHOR).populate('replies.userId', AUTHOR);
+  return doc ? toReview(doc.toObject(), viewer) : null;
+}
+
+/** PATCH /api/reviews/:id — the author edits their review text. Stars untouched. */
+export async function editReview(req: Request, res: Response): Promise<Response> {
+  try {
+    const id = req.params.id;
+    if (!isObjectId(id)) return fail(res, 'Review not found', 404);
+    const text = clean((req.body ?? {}).text, 5000);
+    if (!text) return fail(res, 'A review needs some text. To remove it, delete it.', 422);
+
+    const doc = await Rating.findById(id).select('userId review reviewedAt reviewEditedAt reviewDeletedAt replies');
+    if (!doc) return fail(res, 'Review not found', 404);
+    if (String(doc.userId) !== req.user!.userId) return fail(res, ownerOnly, 403);
+    if (!doc.review) return fail(res, 'That review was deleted', 410);
+
+    const patch = reviewTextUpdate(
+      {
+        review: doc.review,
+        reviewedAt: doc.reviewedAt ?? null,
+        reviewEditedAt: doc.reviewEditedAt ?? null,
+        reviewDeletedAt: doc.reviewDeletedAt ?? null,
+        replyCount: doc.replies.length,
+      },
+      text,
+      new Date(),
+    );
+    // Scoped to the author in the write itself, not only in the check above.
+    if (Object.keys(patch).length) await Rating.updateOne({ _id: id, userId: req.user!.userId }, { $set: patch });
+
+    return ok(res, { review: await loadForViewer(id, req.user!.userId) });
+  } catch (err) {
+    console.error('editReview error:', err);
+    return fail(res, 'Could not save that edit', 500);
+  }
+}
+
+/**
+ * DELETE /api/reviews/:id — the author deletes their review.
+ *
+ * The star rating stays: it is the user's verdict, and they change it in
+ * "Your rating". With replies, the row stays as "Review deleted" so the
+ * replies — which are other people's words — are not erased by this delete.
+ */
+export async function deleteReview(req: Request, res: Response): Promise<Response> {
+  try {
+    const id = req.params.id;
+    if (!isObjectId(id)) return fail(res, 'Review not found', 404);
+
+    const doc = await Rating.findById(id).select('userId review reviewedAt reviewEditedAt reviewDeletedAt replies');
+    if (!doc) return fail(res, 'Review not found', 404);
+    if (String(doc.userId) !== req.user!.userId) return fail(res, ownerOnly, 403);
+    if (!doc.review) return ok(res, { deleted: true, keptReplies: doc.replies.length });
+
+    const patch = reviewTextUpdate(
+      {
+        review: doc.review,
+        reviewedAt: doc.reviewedAt ?? null,
+        reviewEditedAt: doc.reviewEditedAt ?? null,
+        reviewDeletedAt: doc.reviewDeletedAt ?? null,
+        replyCount: doc.replies.length,
+      },
+      '',
+      new Date(),
+    );
+    // Likes were for the words that are now gone; a re-published review starts fresh.
+    await Rating.updateOne({ _id: id, userId: req.user!.userId }, { $set: { ...patch, likes: [] } });
+
+    return ok(res, { deleted: true, keptReplies: doc.replies.length });
+  } catch (err) {
+    console.error('deleteReview error:', err);
+    return fail(res, 'Could not delete that review', 500);
+  }
+}
+
+/** Finds one reply and checks it belongs to the caller. */
+async function ownReply(req: Request, res: Response) {
+  const { id, replyId } = req.params;
+  if (!isObjectId(id) || !isObjectId(replyId)) return { error: fail(res, 'Reply not found', 404) };
+  const doc = await Rating.findById(id).select('userId replies review reviewDeletedAt');
+  const rep = doc?.replies.find((r) => String(r._id) === replyId);
+  if (!doc || !rep) return { error: fail(res, 'Reply not found', 404) };
+  if (String(rep.userId) !== req.user!.userId) return { error: fail(res, ownerOnly, 403) };
+  return { doc, id, replyId };
+}
+
+/** PATCH /api/reviews/:id/replies/:replyId — the reply's author edits it. */
+export async function editReply(req: Request, res: Response): Promise<Response> {
+  try {
+    const text = clean((req.body ?? {}).text, 1000);
+    if (!text) return fail(res, 'A reply needs some text. To remove it, delete it.', 422);
+    const found = await ownReply(req, res);
+    if ('error' in found) return found.error as Response;
+
+    await Rating.updateOne(
+      { _id: found.id, replies: { $elemMatch: { _id: new Types.ObjectId(found.replyId), userId: new Types.ObjectId(req.user!.userId) } } },
+      { $set: { 'replies.$.text': text, 'replies.$.editedAt': new Date() } },
+    );
+    return ok(res, { review: await loadForViewer(found.id, req.user!.userId) });
+  } catch (err) {
+    console.error('editReply error:', err);
+    return fail(res, 'Could not save that edit', 500);
+  }
+}
+
+/** DELETE /api/reviews/:id/replies/:replyId — the reply's author removes it. */
+export async function deleteReply(req: Request, res: Response): Promise<Response> {
+  try {
+    const found = await ownReply(req, res);
+    if ('error' in found) return found.error as Response;
+
+    await Rating.updateOne(
+      { _id: found.id },
+      { $pull: { replies: { _id: new Types.ObjectId(found.replyId), userId: new Types.ObjectId(req.user!.userId) } } },
+    );
+    // A deleted review kept only for its replies goes once the last one does.
+    await Rating.updateOne(
+      { _id: found.id, review: '', reviewDeletedAt: { $ne: null }, 'replies.0': { $exists: false } },
+      { $set: { reviewDeletedAt: null, reviewedAt: null } },
+    );
+    return ok(res, { review: await loadForViewer(found.id, req.user!.userId) });
+  } catch (err) {
+    console.error('deleteReply error:', err);
+    return fail(res, 'Could not delete that reply', 500);
+  }
+}
+
+/** POST /api/reviews/:id/replies/:replyId/like — `{ liked }` sets the state. */
+export async function likeReply(req: Request, res: Response): Promise<Response> {
+  try {
+    const { id, replyId } = req.params;
+    if (!isObjectId(id) || !isObjectId(replyId)) return fail(res, 'Reply not found', 404);
+
+    const doc = await Rating.findById(id).select('userId replies');
+    const rep = doc?.replies.find((r) => String(r._id) === replyId);
+    if (!doc || !rep) return fail(res, 'Reply not found', 404);
+    if (String(rep.userId) === req.user!.userId) return fail(res, "You can't like your own reply", 422);
+
+    const view = await checkViewById(req.user!.userId, String(doc.userId));
+    if (!view.ok) return fail(res, PRIVATE_MESSAGE, 403);
+
+    const me = new Types.ObjectId(req.user!.userId);
+    const had = (rep.likes ?? []).some((l) => String(l) === req.user!.userId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const want = typeof body.liked === 'boolean' ? body.liked : !had;
+    const rid = new Types.ObjectId(replyId);
+
+    if (want) {
+      await Rating.updateOne({ _id: id, replies: { $elemMatch: { _id: rid, likes: { $ne: me } } } }, { $addToSet: { 'replies.$.likes': me } });
+    } else {
+      await Rating.updateOne({ _id: id, replies: { $elemMatch: { _id: rid, likes: me } } }, { $pull: { 'replies.$.likes': me } });
+    }
+
+    const fresh = await Rating.findById(id).select('replies').lean();
+    const after = fresh?.replies?.find((r) => String(r._id) === replyId);
+    return ok(res, { liked: want, likeCount: after?.likes?.length ?? 0 });
+  } catch (err) {
+    console.error('likeReply error:', err);
+    return fail(res, 'Could not update that like', 500);
   }
 }

@@ -116,6 +116,11 @@ router.get('/ratings/user/:userId', optionalAuth, ratings.byUser);
 router.get('/reviews/content/:type/:id', optionalAuth, ratings.contentReviews);
 router.post('/reviews/:id/like', requireAuth, ratings.toggleLike);
 router.post('/reviews/:id/reply', requireAuth, ratings.reply);
+router.patch('/reviews/:id', requireAuth, ratings.editReview);
+router.delete('/reviews/:id', requireAuth, ratings.deleteReview);
+router.patch('/reviews/:id/replies/:replyId', requireAuth, ratings.editReply);
+router.delete('/reviews/:id/replies/:replyId', requireAuth, ratings.deleteReply);
+router.post('/reviews/:id/replies/:replyId/like', requireAuth, ratings.likeReply);
 
 /* ------------------------------- watchlist -------------------------------- */
 

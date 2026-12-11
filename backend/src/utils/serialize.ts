@@ -232,12 +232,25 @@ export function review(r: WithId<IRating>, viewerId: string | null): Record<stri
     review: r.review ?? '',
     likeCount: likes.length,
     likedByMe: viewerId ? likes.some((l) => idOf(l) === viewerId) : false,
-    replies: (r.replies ?? []).map((rep) => ({
-      id: String(rep._id ?? ''),
-      user: userRef(rep.userId),
-      text: rep.text,
-      createdAt: rep.createdAt,
-    })),
+    // A review's own clock: first published, then edited. Older rows have no
+    // reviewedAt and fall back to the rating's createdAt.
+    publishedAt: r.reviewedAt ?? r.createdAt,
+    editedAt: r.reviewEditedAt ?? null,
+    /** Deleted by its author but kept so the replies under it stay readable. */
+    deleted: !r.review && r.reviewDeletedAt != null,
+    replies: (r.replies ?? []).map((rep) => {
+      const replyLikes = rep.likes ?? [];
+      return {
+        id: String(rep._id ?? ''),
+        user: userRef(rep.userId),
+        text: rep.text,
+        createdAt: rep.createdAt,
+        editedAt: rep.editedAt ?? null,
+        likeCount: replyLikes.length,
+        likedByMe: viewerId ? replyLikes.some((l) => idOf(l) === viewerId) : false,
+        // clientKey is the idempotency key and is never sent anywhere.
+      };
+    }),
     createdAt: r.createdAt,
   };
 }
