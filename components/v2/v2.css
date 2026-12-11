@@ -262,6 +262,9 @@
   padding: 0 var(--v2-gutter);
 }
 .v2-theme .v2-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-size: 30px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -269,6 +272,13 @@
   color: var(--v2-on-header);
   text-decoration: none;
   margin-right: auto;
+}
+/* The brand mark: the approved artwork as supplied, never recoloured. */
+.v2-theme .v2-brand-mark {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
 }
 .v2-theme .v2-nav-links {
   display: flex;
@@ -435,6 +445,11 @@
   }
   .v2-theme .v2-brand {
     font-size: 26px;
+    gap: 8px;
+  }
+  .v2-theme .v2-brand-mark {
+    width: 28px;
+    height: 28px;
   }
   .v2-theme .v2-account .v2-chev {
     display: none;
