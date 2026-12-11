@@ -35,6 +35,21 @@ export interface IRating {
    */
   source: RatingSource;
   review: string;
+  /**
+   * When the review text was first published. A rating often exists before
+   * its review, so createdAt is the wrong clock for "posted 2 h ago". Older
+   * rows have none and fall back to createdAt.
+   */
+  reviewedAt: Date | null;
+  /** Set when the author changes published text; the publish time is kept. */
+  reviewEditedAt: Date | null;
+  /**
+   * Set when the author deletes a review that has replies. The text is
+   * cleared but the row stays listed as "Review deleted", so replies other
+   * people wrote are not erased by someone else's delete. Without replies a
+   * deleted review simply leaves the list. The star rating stays either way.
+   */
+  reviewDeletedAt: Date | null;
   likes: Types.ObjectId[];
   replies: RatingReply[];
   /** Recorded at rate time so watch-hour totals stay honest for old rows. */
@@ -49,12 +64,23 @@ export interface RatingReply {
   userId: Types.ObjectId;
   text: string;
   createdAt: Date;
+  editedAt?: Date | null;
+  likes?: Types.ObjectId[];
+  /**
+   * The client's idempotency key for the post that created this reply. A
+   * double-click or a retry sends the same key, and the server answers with
+   * the reply it already has instead of storing a second copy. Never serialised.
+   */
+  clientKey?: string | null;
 }
 
 const replySchema = new Schema<RatingReply>({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   text: { type: String, required: true, maxlength: 1000, trim: true },
   createdAt: { type: Date, default: () => new Date() },
+  editedAt: { type: Date, default: null },
+  likes: [{ type: Schema.Types.ObjectId, ref: 'User', default: [] }],
+  clientKey: { type: String, default: null, maxlength: 64 },
 });
 
 const ratingSchema = new Schema<IRating>(
@@ -67,6 +93,9 @@ const ratingSchema = new Schema<IRating>(
     rating: { type: Number, required: true, min: 1, max: 5 },
     source: { type: String, enum: ['explicit', 'implicit'], default: 'explicit' },
     review: { type: String, default: '', maxlength: 5000 },
+    reviewedAt: { type: Date, default: null },
+    reviewEditedAt: { type: Date, default: null },
+    reviewDeletedAt: { type: Date, default: null },
     likes: [{ type: Schema.Types.ObjectId, ref: 'User', default: [] }],
     replies: { type: [replySchema], default: [] },
     runtimeMinutes: { type: Number, default: null },
