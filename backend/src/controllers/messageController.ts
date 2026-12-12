@@ -61,6 +61,9 @@ const MEDIA_LIMITS: LimitWindow[] = [
   { limit: 200, seconds: 60 * 60 },
 ];
 
+/** A client-made send id: long enough to be unguessable, short enough to index. */
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
 /**
  * Asking to clear a chat for both is capped per person, **per thread**.
  *
@@ -390,8 +393,27 @@ export async function send(req: Request, res: Response): Promise<Response> {
       return fail(res, 'That recording could not be read', 422);
     }
 
+    /**
+     * The sender's id for this send. A voice note whose response was lost —
+     * the upload landed, the phone never heard back — is retried with the same
+     * id, and the retry gets the message that already exists: no second bubble,
+     * no second upload. Looked up before the rate limit and the upload, so a
+     * retry costs neither. The unique index on (senderId, clientId) is the race
+     * guard for two copies arriving together.
+     */
+    const clientId =
+      typeof body.clientId === 'string' && CLIENT_ID_RE.test(body.clientId) ? body.clientId : null;
+
     const other = await User.findById(otherId).select('_id');
     if (!other) return fail(res, 'User not found', 404);
+
+    if (clientId) {
+      const existing = await Message.findOne({ senderId: me, clientId });
+      if (existing) {
+        if (String(existing.receiverId) !== otherId) return fail(res, 'That message id is already in use', 409);
+        return ok(res, { message: existing.toJSON(), duplicate: true });
+      }
+    }
 
     // Checked before the conversation is created, so a blocked send leaves no
     // empty thread behind in either inbox — and before the upload, so a
@@ -436,12 +458,15 @@ export async function send(req: Request, res: Response): Promise<Response> {
 
     const convo = await conversationFor(me, otherId);
 
-    const message = await Message.create({
+    let message;
+    try {
+      message = await Message.create({
       conversationId: convo._id,
       senderId: me,
       receiverId: otherId,
       kind,
       text,
+      clientId,
       mediaUrl: uploaded?.url ?? null,
       // Recorded so the asset can be destroyed if the message is retracted.
       // The uploaders still assign no id of their own — this is the one that
@@ -452,7 +477,28 @@ export async function send(req: Request, res: Response): Promise<Response> {
       mediaWidth: uploaded?.width ?? null,
       mediaHeight: uploaded?.height ?? null,
       read: false,
-    });
+      });
+    } catch (err) {
+      // Lost the race to an identical send: that one is the message. The asset
+      // this copy uploaded is referenced by nothing, so it goes (or is recorded).
+      if (clientId && (err as { code?: number }).code === 11000) {
+        const winner = await Message.findOne({ senderId: me, clientId });
+        if (winner) {
+          if (uploaded?.publicId) {
+            void destroyOrRecord({
+              _id: winner._id,
+              kind,
+              mediaUrl: uploaded.url,
+              mediaPublicId: uploaded.publicId,
+              mediaResourceType: uploaded.resourceType,
+            });
+          }
+          await refund(me, 'message_media', MEDIA_LIMITS).catch(() => {});
+          return ok(res, { message: winner.toJSON(), duplicate: true });
+        }
+      }
+      throw err;
+    }
 
     // A photo has no text, so the inbox and the email preview get a label
     // rather than the empty string the body would give them.
