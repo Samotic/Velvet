@@ -199,9 +199,15 @@ export async function search(
 export async function discover(opts: {
   type: 'movie' | 'series';
   genreId?: number;
+  /** Several genres, any of which may match (TMDB's `|`). */
+  genreIds?: number[];
   yearFrom?: number;
   yearTo?: number;
   minScore?: number;
+  /** Ignore titles with fewer votes — keeps a score-sorted list to real titles. */
+  voteCountMin?: number;
+  /** Films only: runtime ceiling in minutes. */
+  runtimeMax?: number;
   sort?: string;
 }): Promise<CatalogSummary[]> {
   const params: Record<string, string> = {
@@ -209,8 +215,11 @@ export async function discover(opts: {
     include_adult: 'false',
     sort_by: opts.sort || 'popularity.desc',
   };
-  if (opts.genreId) params.with_genres = String(opts.genreId);
+  if (opts.genreIds?.length) params.with_genres = opts.genreIds.join('|');
+  else if (opts.genreId) params.with_genres = String(opts.genreId);
   if (opts.minScore) params['vote_average.gte'] = String(opts.minScore);
+  if (opts.voteCountMin) params['vote_count.gte'] = String(opts.voteCountMin);
+  if (opts.runtimeMax && opts.type === 'movie') params['with_runtime.lte'] = String(opts.runtimeMax);
 
   if (opts.type === 'movie') {
     if (opts.yearFrom) params['primary_release_date.gte'] = `${opts.yearFrom}-01-01`;
