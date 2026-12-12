@@ -31,6 +31,23 @@ export function toDataUrl(file: Blob): Promise<string> {
   });
 }
 
+/**
+ * A recording as a data URL with a plain MIME type: `data:audio/webm;base64,…`.
+ *
+ * Browsers disagree on how they label a recording. Safari writes
+ * `audio/webm; codecs=opus` — with a space — and the API refused that label,
+ * so every voice note recorded on an iPhone failed with "That recording could
+ * not be read". The codec parameter is only a hint (Cloudinary and Gemini read
+ * the bytes), so it is dropped here and the server never sees a label it has to
+ * second-guess.
+ */
+export async function audioDataUrl(clip: Blob): Promise<string> {
+  const url = await toDataUrl(clip);
+  const comma = url.indexOf(',');
+  const base = (clip.type.split(';')[0] ?? '').trim().toLowerCase() || 'audio/webm';
+  return `data:${base};base64,${url.slice(comma + 1)}`;
+}
+
 export function getConversations(signal?: AbortSignal): Promise<Conversation[]> {
   return api
     .get<{ conversations: Conversation[] }>('/api/messages/conversations', { signal })
@@ -112,7 +129,7 @@ export async function sendPhoto(userId: string, file: File): Promise<DirectMessa
 export async function sendVoiceNote(userId: string, clip: Blob, clientId?: string): Promise<DirectMessage> {
   if (clip.size > MAX_VOICE_BYTES) throw new Error('That recording is too long');
 
-  const media = await toDataUrl(clip);
+  const media = await audioDataUrl(clip);
   // `clientId` is the same on every attempt at one recording: a retry after a
   // lost response returns the message already stored instead of a second one.
   const r = await api.post<{ message: DirectMessage }>(`/api/messages/${userId}/send`, {
