@@ -452,6 +452,22 @@ export async function send(req: Request, res: Response): Promise<Response> {
           await refund(me, 'message_media', MEDIA_LIMITS);
           return fail(res, err.message, 503);
         }
+        /**
+         * Cloudinary answers 400 when it cannot read the file at all — an empty
+         * or truncated recording. That is the clip, not the server, so it gets
+         * a sentence the sender can act on rather than a 500; the client keeps
+         * the recording either way. Nothing was stored, so the unit goes back.
+         */
+        if ((err as { http_code?: number }).http_code === 400) {
+          await refund(me, 'message_media', MEDIA_LIMITS);
+          return fail(
+            res,
+            kind === 'audio'
+              ? "Velvet couldn't process this recording — it may be empty or cut off. Record it again."
+              : "Velvet couldn't process this image. Try a different one.",
+            422,
+          );
+        }
         throw err;
       }
     }
