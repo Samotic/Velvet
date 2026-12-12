@@ -109,13 +109,16 @@ export async function sendPhoto(userId: string, file: File): Promise<DirectMessa
  * and returns the real length, so a claimed one would only be a second source
  * of truth that could disagree with the audio the recipient actually hears.
  */
-export async function sendVoiceNote(userId: string, clip: Blob): Promise<DirectMessage> {
+export async function sendVoiceNote(userId: string, clip: Blob, clientId?: string): Promise<DirectMessage> {
   if (clip.size > MAX_VOICE_BYTES) throw new Error('That recording is too long');
 
   const media = await toDataUrl(clip);
+  // `clientId` is the same on every attempt at one recording: a retry after a
+  // lost response returns the message already stored instead of a second one.
   const r = await api.post<{ message: DirectMessage }>(`/api/messages/${userId}/send`, {
     kind: 'audio',
     media,
+    ...(clientId ? { clientId } : {}),
   });
   return r.message;
 }

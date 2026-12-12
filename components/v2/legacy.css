@@ -515,3 +515,27 @@ body:has(.v2-theme) .toast i {
 .v2-theme .field-label {
   font-family: var(--v2-font-ui);
 }
+
+/* --- voice: the message preview row ------------------------------------- */
+.v2-theme .chat-field.clip-preview {
+  align-items: center;
+  padding-left: 6px;
+}
+.v2-theme .clip-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--chat-text);
+}
+.v2-theme .clip-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--chat-text-muted);
+}
+.v2-theme .clip-note.is-error {
+  color: var(--v2-danger);
+}

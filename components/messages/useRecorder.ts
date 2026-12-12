@@ -25,6 +25,31 @@ import { MAX_VOICE_SECONDS } from '@/lib/messages';
  * production this only works over https. `supported` reflects that, and the
  * composer hides the button rather than offering one that cannot work.
  */
+/** Why the microphone could not be opened — each one gets its own sentence. */
+export type MicFailure = 'denied' | 'no-device' | 'busy' | 'insecure' | 'unsupported';
+
+/** What to tell the user for each failure. Typed input stays available either way. */
+export function micMessage(reason: MicFailure): string {
+  switch (reason) {
+    case 'denied':
+      return 'Microphone access is off for Velvet. Allow it in your browser’s site settings (on iPhone: Settings › Apps › Safari › Microphone), then try again.';
+    case 'no-device':
+      return 'No microphone was found on this device.';
+    case 'busy':
+      return 'Your microphone is being used by another app. Close it, then try again.';
+    case 'insecure':
+      return 'Voice needs a secure (https) connection.';
+    default:
+      return 'This browser can’t record audio. You can still type.';
+  }
+}
+
+/**
+ * The loudest sample a clip must reach to count as speech. Room noise on a
+ * phone sits well under it; a voice at arm’s length is many times over.
+ */
+const HEARD_PEAK = 0.02;
+
 export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } = {}) {
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -38,6 +63,14 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
   const discardRef = useRef(false);
   /** True when the ceiling stopped the recorder, not the user. */
   const autoRef = useRef(false);
+  /**
+   * Loudness tracking, for refusing a silent clip before it is uploaded or
+   * transcribed. `null` peak means it could not be measured (an AudioContext
+   * that never started, as iOS does outside a gesture) — never treated as silence.
+   */
+  const meterRef = useRef<{ ctx: AudioContext; timer: ReturnType<typeof setInterval> } | null>(null);
+  const peakRef = useRef<number | null>(null);
+  const heardRef = useRef(true);
   /** Held in a ref so `start` does not need the callback in its deps. */
   const onAutoStopRef = useRef(opts.onAutoStop);
   onAutoStopRef.current = opts.onAutoStop;
@@ -56,6 +89,11 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
   const release = useCallback(() => {
     if (tickRef.current) clearInterval(tickRef.current);
     tickRef.current = null;
+    if (meterRef.current) {
+      clearInterval(meterRef.current.timer);
+      void meterRef.current.ctx.close().catch(() => {});
+      meterRef.current = null;
+    }
     // Stopping the tracks is what actually frees the microphone.
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -68,16 +106,59 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
   // Never leave the mic open because the thread unmounted mid-recording.
   useEffect(() => () => release(), [release]);
 
-  /** Begins capture. Resolves false if permission was refused or unavailable. */
-  const start = useCallback(async (): Promise<boolean> => {
-    if (recorderRef.current) return false;
+  /** Begins capture. Resolves `{ ok: false, reason }` when the mic cannot be opened. */
+  const start = useCallback(async (): Promise<{ ok: true } | { ok: false; reason: MicFailure }> => {
+    if (recorderRef.current) return { ok: false, reason: 'busy' };
+    if (typeof window !== 'undefined' && !window.isSecureContext) return { ok: false, reason: 'insecure' };
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      return { ok: false, reason: 'unsupported' };
+    }
+
+    /**
+     * Made before the await, while the tap still counts as a user gesture:
+     * iOS Safari leaves an AudioContext created afterwards suspended, and a
+     * suspended meter reads zeros — which would wrongly call every clip silent.
+     */
+    let ctx: AudioContext | null = null;
+    try {
+      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      ctx = AC ? new AC() : null;
+      void ctx?.resume().catch(() => {});
+    } catch {
+      ctx = null;
+    }
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      // Denied, dismissed, or no input device — all the same to the caller.
-      return false;
+    } catch (err) {
+      void ctx?.close().catch(() => {});
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') return { ok: false, reason: 'denied' };
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return { ok: false, reason: 'no-device' };
+      if (name === 'NotReadableError' || name === 'AbortError') return { ok: false, reason: 'busy' };
+      return { ok: false, reason: 'unsupported' };
+    }
+
+    peakRef.current = null;
+    heardRef.current = true;
+    if (ctx) {
+      try {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        const timer = setInterval(() => {
+          if (ctx!.state !== 'running') return;
+          analyser.getFloatTimeDomainData(buf);
+          let peak = 0;
+          for (let i = 0; i < buf.length; i += 1) peak = Math.max(peak, Math.abs(buf[i]));
+          peakRef.current = Math.max(peakRef.current ?? 0, peak);
+        }, 100);
+        meterRef.current = { ctx, timer };
+      } catch {
+        void ctx.close().catch(() => {});
+      }
     }
 
     const preferred = [
@@ -101,6 +182,8 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
       settleRef.current = null;
       const auto = autoRef.current;
       autoRef.current = false;
+      // Unmeasured counts as heard: a false "silent" would block a real question.
+      heardRef.current = peakRef.current === null || peakRef.current >= HEARD_PEAK;
       // `recorder.mimeType` rather than the requested one: the browser is
       // allowed to pick something else, and the Blob must be labelled with
       // what is actually inside it or the server rejects the data URL.
@@ -147,7 +230,7 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
       }
     }, 250);
 
-    return true;
+    return { ok: true };
   }, [release]);
 
   /** Ends capture and hands back the clip. Null if there was nothing to give. */
@@ -172,5 +255,8 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
     else release();
   }, [release]);
 
-  return { recording, seconds, supported, start, stop, cancel };
+  /** After `stop()`: false when the clip never rose above silence. */
+  const wasHeard = useCallback(() => heardRef.current, []);
+
+  return { recording, seconds, supported, start, stop, cancel, wasHeard };
 }
