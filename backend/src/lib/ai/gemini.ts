@@ -235,6 +235,15 @@ function buildConfig(opts: ChatOptions, level: ThinkingLevel = THINKING_LEVEL) {
  * serialised message, so it is read off the text rather than depending on the
  * SDK's error shape staying stable.
  */
+/** What the transcription prompt asks for when nothing was said. */
+export const NO_SPEECH = 'NO_SPEECH';
+
+/** A transcript, or '' when the model reported no speech. */
+export function withoutNoSpeech(text: string): string {
+  const t = text.trim();
+  return /^[\W_]*NO[_ ]SPEECH[\W_]*$/i.test(t) ? '' : t;
+}
+
 export function retryDelayMs(message: string): number | undefined {
   // The streaming call nests Google's JSON inside a string, so its quotes
   // arrive escaped (\"retryDelay\": \"28852s\"). Missing that read a spent
@@ -331,6 +340,13 @@ export const geminiProvider: AIProvider = {
    * at two minutes cannot be long, and an unbounded ceiling on a call that
    * should return a sentence is how a stuck model becomes a bill.
    */
+  /**
+   * Asked to "reply with nothing" for a silent clip, Gemini instead invented a
+   * sentence ("The house was filled with the smell of warm milk…") and the
+   * user was charged for it. A named sentinel is something it can say; an
+   * empty reply is not. The client also refuses to upload a clip that never
+   * rose above silence, so this is the second line, not the only one.
+   */
   async transcribe(audio: AudioInput): Promise<string> {
     // Hedged like a chat answer: a three-second clip once took 30s here when
     // the model stalled, with nothing to cut it short.
@@ -343,9 +359,13 @@ export const geminiProvider: AIProvider = {
               { inlineData: { mimeType: audio.mimeType, data: audio.data } },
               {
                 text:
-                  'Transcribe this audio verbatim. Reply with the transcription only — ' +
-                  'no preamble, no quotation marks, no commentary. If there is no ' +
-                  'intelligible speech, reply with nothing at all.',
+                  'Transcribe this audio verbatim, in the language and script it was spoken in — ' +
+                  'Persian in Persian script, Turkish in Turkish, and mixed-language speech ' +
+                  'exactly as mixed. Never translate or transliterate. ' +
+                  'Reply with the transcription only — ' +
+                  'no preamble, no quotation marks, no commentary. If the audio holds no ' +
+                  `intelligible speech (silence, noise, music), reply with exactly ${NO_SPEECH} ` +
+                  'and nothing else. Never invent words that were not spoken.',
               },
             ],
           },
@@ -357,7 +377,7 @@ export const geminiProvider: AIProvider = {
           temperature: 0,
         }),
       }, {});
-      return result.text.trim();
+      return withoutNoSpeech(result.text);
     } catch (err) {
       // No speech is an answer, not a failure: the caller says so and refunds.
       if (err instanceof AIError && err.message.startsWith('Empty stream')) return '';

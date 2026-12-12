@@ -617,17 +617,27 @@ async function prepareTurns(userId: string, conversationId: string | null, reque
  * the send is charged normally, which costs the user one message, never us.
  */
 const PREPAID_MS = 10 * 60_000;
-const prepaid = new Map<string, number>();
-function markPrepaid(userId: string, requestId: string): void {
+const prepaid = new Map<string, { until: number; transcript: string }>();
+function markPrepaid(userId: string, requestId: string, transcript: string): void {
   const now = Date.now();
-  for (const [k, until] of prepaid) if (until < now) prepaid.delete(k);
-  prepaid.set(`${userId}:${requestId}`, now + PREPAID_MS);
+  for (const [k, v] of prepaid) if (v.until < now) prepaid.delete(k);
+  prepaid.set(`${userId}:${requestId}`, { until: now + PREPAID_MS, transcript });
 }
 function takePrepaid(userId: string, requestId: string): boolean {
   const key = `${userId}:${requestId}`;
-  const until = prepaid.get(key);
+  const v = prepaid.get(key);
   prepaid.delete(key);
-  return until !== undefined && until >= Date.now();
+  return v !== undefined && v.until >= Date.now();
+}
+/**
+ * The transcript already paid for under this id, if any. The client sends a
+ * new id with every new clip and the same id when retrying one, so a retry
+ * whose first response was lost gets its words back without a second model
+ * call or a second charge.
+ */
+function paidTranscript(userId: string, requestId: string): string | null {
+  const v = prepaid.get(`${userId}:${requestId}`);
+  return v && v.until >= Date.now() ? v.transcript : null;
 }
 
 export async function chatStream(req: Request, res: Response): Promise<Response | void> {
@@ -728,13 +738,20 @@ export async function chat(req: Request, res: Response): Promise<Response> {
 
     if (isAudio) {
       if (!supportsVoice) return fail(res, 'Voice messages are not available here', 400);
-      if (!isValidAudioDataUrl(body.media)) return fail(res, 'That recording is not valid', 422);
+      if (!isValidAudioDataUrl(body.media)) {
+        return fail(res, "Velvet can't read that recording's format. Try recording again, or type your question.", 422);
+      }
     } else if (!clean(body.message, MAX_ADVISOR_MESSAGE)) {
       return fail(res, 'Ask me something first', 422);
     }
 
     const [user, profile] = await Promise.all([User.findById(userId).select('aiConversationId').lean(), tasteProfile(userId)]);
     if (!user || !profile) return fail(res, 'User not found', 404);
+
+    if (isAudio && body.transcribeOnly === true && typeof body.requestId === 'string') {
+      const again = paidTranscript(userId, body.requestId);
+      if (again !== null) return ok(res, { transcript: again, requestId: body.requestId, remaining: null, repeated: true });
+    }
 
     // Taken before any model call, transcription included — see refundQuota.
     const quota = await consumeQuota(userId);
@@ -752,7 +769,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
       if (!message) {
         await refundQuota(userId);
         consumed = false;
-        return fail(res, "I couldn't hear anything in that recording", 422);
+        return fail(res, "I couldn't hear anything in that recording. Check your microphone and try again, or type your question.", 422);
       }
       // Transcribe only: the client shows the words for editing, then sends
       // them as text. The charge stands — transcription is the expensive call,
@@ -760,7 +777,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
       // follows under this requestId is not charged again.
       if (body.transcribeOnly === true) {
         const rid = typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId) ? body.requestId : null;
-        if (rid) markPrepaid(userId, rid);
+        if (rid) markPrepaid(userId, rid, message);
         return ok(res, { transcript: message, requestId: rid, remaining: quota.remaining });
       }
     } else {
