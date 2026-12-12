@@ -105,9 +105,10 @@ export function V2Nav() {
     <header className="v2-nav">
       <nav className="v2-nav-inner" aria-label="Main">
         <Link href="/" className="v2-brand" aria-label="Velvet, home">
-          {/* The approved brand mark, beside the wordmark: one link, one target. */}
+          {/* The mark is the word's V: square + "elvet" reads "Velvet". The link's
+              label carries the full name, so screen readers never hear "elvet". */}
           <img className="v2-brand-mark" src="/brand/velvet-mark.png" alt="" width={32} height={32} />
-          <span className="v2-brand-word">velvet</span>
+          <span className="v2-brand-word" aria-hidden="true">elvet</span>
         </Link>
 
         <div className="v2-nav-links">
