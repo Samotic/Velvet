@@ -30,11 +30,11 @@ import {
 } from '@/lib/messages';
 import { emitSocket, onSocket } from '@/lib/socket';
 
-import { Composer } from './Composer';
+import { Composer, type PendingClip } from './Composer';
 import { MessageGroup } from './MessageGroup';
 import { MessageMenu } from './MessageMenu';
 import { ThreadMenu, type ThreadMenuStage } from './ThreadMenu';
-import { useRecorder } from './useRecorder';
+import { micMessage, useRecorder } from './useRecorder';
 
 /** Matches the `.msg-row.collapsing` transition in globals.css. */
 const COLLAPSE_MS = 150;
@@ -147,6 +147,11 @@ export function Thread({ userId }: { userId: string }) {
    */
   const sendClipRef = useRef<(clip: Blob | null) => void>(() => {});
   const recorder = useRecorder({ onAutoStop: (clip) => sendClipRef.current(clip) });
+  /** A finished recording waiting to be checked and sent — or kept after a failed send. */
+  const [pendingClip, setPendingClip] = useState<PendingClip | null>(null);
+  /** The recorder's last reading, for the preview's length (a WebM blob has none). */
+  const lastSecondsRef = useRef(0);
+  lastSecondsRef.current = recorder.recording ? recorder.seconds : lastSecondsRef.current;
 
   /* --- load ------------------------------------------------------------- */
 
@@ -786,41 +791,76 @@ export function Thread({ userId }: { userId: string }) {
   }
 
   /**
-   * Uploads a finished clip. Shared by the two ways recording ends — the user
-   * pressing send, and the recorder hitting its two-minute ceiling — so a clip
-   * that ran the full duration is sent rather than silently dropped.
+   * A finished clip goes to the preview, not straight out. Shared by the two
+   * ways recording ends — the user pressing stop, and the recorder hitting its
+   * two-minute ceiling — so a clip that ran the full duration is kept rather
+   * than silently dropped.
    */
-  const sendClip = useCallback(
-    async (clip: Blob | null) => {
+  const holdClip = useCallback(
+    (clip: Blob | null, heard: boolean) => {
       if (!clip || clip.size === 0) return;
-      setAttaching(true);
-      stick.current = true;
-      try {
-        absorb(await sendVoiceNote(userId, clip));
-      } catch (err) {
-        toast.bad(
-          err instanceof ApiError || err instanceof Error ? err.message : 'Voice message not sent',
-        );
-      } finally {
-        setAttaching(false);
-      }
+      setPendingClip((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return {
+          blob: clip,
+          url: URL.createObjectURL(clip),
+          seconds: lastSecondsRef.current,
+          clientId: `vn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
+          heard,
+          error: null,
+        };
+      });
     },
-    [absorb, toast, userId],
+    [],
   );
 
   useEffect(() => {
-    sendClipRef.current = (clip) => void sendClip(clip);
-  }, [sendClip]);
+    sendClipRef.current = (clip) => holdClip(clip, recorder.wasHeard());
+  }, [holdClip, recorder]);
 
-  /** Starts recording, or ends the one in progress and sends it. */
+  // The preview's object URL goes with the thread.
+  const pendingUrl = pendingClip?.url;
+  useEffect(() => () => { if (pendingUrl) URL.revokeObjectURL(pendingUrl); }, [pendingUrl]);
+
+  /**
+   * Sends the previewed clip. On failure the recording stays, with the reason,
+   * for another try under the same `clientId` — so a send whose response was
+   * lost cannot become two messages when it is retried.
+   */
+  const sendPendingClip = useCallback(async () => {
+    const clip = pendingClip;
+    if (!clip || attaching) return;
+    setAttaching(true);
+    stick.current = true;
+    try {
+      absorb(await sendVoiceNote(userId, clip.blob, clip.clientId));
+      setPendingClip((cur) => (cur?.clientId === clip.clientId ? null : cur));
+    } catch (err) {
+      const reason =
+        err instanceof ApiError || err instanceof Error ? err.message : 'Voice message not sent.';
+      setPendingClip((cur) =>
+        cur?.clientId === clip.clientId ? { ...cur, error: /[.!?]$/.test(reason) ? reason : `${reason}.` } : cur,
+      );
+    } finally {
+      setAttaching(false);
+    }
+  }, [absorb, attaching, pendingClip, userId]);
+
+  function discardPendingClip() {
+    setPendingClip(null);
+  }
+
+  /** Starts recording, or ends the one in progress and shows it for checking. */
   async function onVoiceNote() {
     if (recorder.recording) {
-      await sendClip(await recorder.stop());
+      const clip = await recorder.stop();
+      holdClip(clip, recorder.wasHeard());
       return;
     }
 
-    if (attaching) return;
-    if (!(await recorder.start())) toast.bad('Velvet could not reach your microphone');
+    if (attaching || pendingClip) return;
+    const started = await recorder.start();
+    if (!started.ok) toast.bad(micMessage(started.reason));
   }
 
   async function toggleFollow() {
@@ -1067,6 +1107,9 @@ export function Thread({ userId }: { userId: string }) {
           attaching={attaching}
           editing={editing !== null}
           onCancelEdit={cancelEdit}
+          pendingClip={pendingClip}
+          onSendClip={() => void sendPendingClip()}
+          onDiscardClip={discardPendingClip}
         />
       )}
 

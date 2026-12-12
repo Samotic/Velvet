@@ -22,7 +22,7 @@ import {
   SUGGESTED_QUESTIONS,
   transcribeAiVoice,
 } from '@/lib/ai';
-import { useRecorder } from '@/components/messages/useRecorder';
+import { micMessage, useRecorder } from '@/components/messages/useRecorder';
 import { MAX_VOICE_SECONDS } from '@/lib/messages';
 import { hrefFor, TYPE_LABEL, type AiMessage, type WatchStats } from '@/lib/contentTypes';
 import { moodLabel } from '@/lib/onboarding';
@@ -342,7 +342,9 @@ function Advisor() {
       await takeClip(await recorder.stop());
       return;
     }
-    if (!(await recorder.start())) toast.bad('Velvet could not reach your microphone');
+    // The recorder says why the mic could not open; the toast passes it on.
+    const started = await recorder.start();
+    if (!started.ok) toast.bad(micMessage(started.reason));
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {

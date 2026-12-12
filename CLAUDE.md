@@ -586,6 +586,25 @@ before a byte reaches Cloudinary.
 - Recording needs a **secure context** — `getUserMedia` is unavailable on plain
   http outside localhost. The composer hides the mic where it cannot work
   rather than offering a dead button.
+- **A recording is previewed before it is sent, and kept when sending fails.**
+  Stop shows it with Discard and Send; a failed upload keeps it with the reason
+  and Try again. It is never thrown away because a request failed.
+- **A voice note carries a `clientId`, one per recording, sent on every
+  attempt.** A retry after a lost response returns the message already stored
+  — no second bubble, no second upload. The lookup runs before the rate limit
+  and the upload; the unique partial index `senderId_1_clientId_1` is the race
+  guard, and `scripts/migrate-message-client-id-index.ts --apply` creates it
+  in production (autoIndex is off) **before** the frontend that sends ids.
+- **The player's fallback is AAC, then MP3.** Cloudinary makes an `.m4a` copy
+  *at upload* (`eager_async`) for anything that is not already MP4/AAC.
+  iOS Simulator Safari reads Cloudinary's MP3 copy as 0.0006s long, and a copy
+  transcoded on first request comes back without byte ranges, which iPhone
+  Safari needs before it will play audio. Safari records MP4/AAC, Chrome
+  WebM/Opus; the server accepts both and every browser tested plays both.
+- **Microphone failures say which one it was** — denied (with the iPhone
+  setting), no device, or in use by another app (`micMessage` in
+  `useRecorder.ts`). The recorder also measures loudness so a silent clip can
+  be flagged; an unmeasurable level counts as *heard*, never as silence.
 
 A thread is identified by **`pairKey`** — both user ids, sorted, joined with
 `:` — and the unique index lives there, never on `participants`.

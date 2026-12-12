@@ -31,6 +31,24 @@ function mimeFor(url: string): string {
   return 'audio/webm';
 }
 
+/**
+ * The candidates, in the order a browser should try them.
+ *
+ * The original first. Then an AAC copy (`.m4a`), which the upload asks
+ * Cloudinary to make in advance: it is Apple's own format, so an iPhone that
+ * cannot decode a Chrome WebM plays it — and iOS Simulator Safari reads
+ * Cloudinary's MP3 copy as 0.0006s long, so MP3 alone was not a safe backstop.
+ * MP3 stays last for any browser without AAC. A local preview (`blob:`) is the
+ * recording itself and has no copies.
+ */
+export function sourcesFor(src: string): { src: string; type?: string }[] {
+  if (src.startsWith('blob:')) return [{ src }];
+  const out: { src: string; type?: string }[] = [{ src, type: mimeFor(src) }];
+  if (mimeFor(src) !== 'audio/mp4') out.push({ src: asFormat(src, 'm4a'), type: 'audio/mp4' });
+  out.push({ src: asFormat(src, 'mp3'), type: 'audio/mpeg' });
+  return out;
+}
+
 /** Seconds → `m:ss`. */
 function clock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -246,19 +264,16 @@ export function VoiceNote({ src, duration }: { src: string; duration: number | n
       <span className="voice-time">{clock(playing || elapsed > 0 ? elapsed : (total ?? 0))}</span>
 
       {/*
-        Two candidates, in cost order.
-
-        The browser tries the original first; a browser that cannot decode it
-        advances to the MP3, which Cloudinary produces from the same asset on
-        demand. Chrome and Firefox play the Opus original and never request the
-        conversion, so the fallback costs nothing until something actually needs
-        it — and MP3 is the one audio format every browser can play.
+        Candidates in order — see `sourcesFor`. A browser that can decode the
+        original never requests a copy; one that cannot advances to the AAC copy
+        made at upload, then to MP3.
 
         preload="metadata" so a long thread doesn't pull every clip's audio.
       */}
-      <audio ref={audioRef} preload="metadata">
-        <source src={src} type={mimeFor(src)} />
-        <source src={asFormat(src, 'mp3')} type="audio/mpeg" />
+      <audio ref={audioRef} preload="metadata" playsInline>
+        {sourcesFor(src).map((s) => (
+          <source key={s.src} src={s.src} type={s.type} />
+        ))}
       </audio>
     </div>
   );
