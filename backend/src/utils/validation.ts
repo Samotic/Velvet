@@ -112,8 +112,17 @@ export function str(v: unknown): string {
 /** C0/C1 controls, minus the whitespace people legitimately type. */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 
-/** Zero-width and bidi-override characters — invisible, and used for spoofing. */
-const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+/**
+ * Zero-width and bidi-override characters — invisible, and used for spoofing.
+ *
+ * Deliberately NOT stripped: U+200C (zero-width non-joiner) and U+200D
+ * (joiner), which are part of how Persian, Arabic and the Indic scripts are
+ * spelled — "می‌خوام" loses its meaning without the ZWNJ — and which build
+ * emoji sequences; and U+200E/U+200F (LRM/RLM), which keep mixed
+ * right-to-left and left-to-right text in order. None can reorder text the way
+ * the embedding and override controls (U+202A–U+202E) can; those still go.
+ */
+const INVISIBLE = /[\u200B\u202A-\u202E\u2060-\u2064\uFEFF]/g;
 
 /**
  * Elements whose *content* is dangerous, not just their tags. Matched with an

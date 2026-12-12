@@ -132,3 +132,22 @@ test('isMp4Audio picks out the recordings that need no AAC copy', () => {
   assert.equal(isMp4Audio('data:audio/ogg;base64,AAAA'), false);
   assert.equal(isMp4Audio('data:audio/mp4a;base64,AAAA'), false);
 });
+
+/**
+ * The bug that refused every iPhone voice note: Safari puts a space after the
+ * semicolon. Labels captured from iOS Simulator Safari (iOS 27), verbatim.
+ */
+test('Safari-labelled recordings are accepted and normalised', () => {
+  for (const header of [
+    'data:audio/webm; codecs=opus;base64,',
+    'data:audio/mp4; codecs=mp4a.40.2;base64,',
+    'data:audio/mp4; codecs="mp4a.40.2";base64,',
+    'data:audio/ogg; codecs=opus;base64,',
+  ]) {
+    assert.equal(isValidAudioDataUrl(`${header}AAAA`), true, header);
+    assert.match(stripMimeParams(`${header}AAAA`), /^data:audio\/(webm|mp4|ogg);base64,AAAA$/, header);
+  }
+  // Still refused: not audio, and not a data URL at all.
+  assert.equal(isValidAudioDataUrl('data:video/mp4; codecs=avc1;base64,AAAA'), false);
+  assert.equal(isValidAudioDataUrl('data:audio/webm; codecs=opus;base64,AA AA'), false);
+});
