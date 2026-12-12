@@ -196,14 +196,29 @@ export async function uploadMessageImage(dataUrl: string): Promise<UploadedMedia
  * bucket, and audio files are handled by the video pipeline. Uploading one as
  * `'raw'` would store the bytes but give back no duration and no streaming URL.
  */
+/** True for the MP4/AAC family Safari records, which needs no AAC copy. */
+export function isMp4Audio(dataUrl: string): boolean {
+  return /^data:audio\/(mp4|aac|x-m4a)[;,]/.test(dataUrl);
+}
+
 export async function uploadMessageAudio(dataUrl: string): Promise<UploadedMedia> {
   configure();
 
   // MUST be normalised: Cloudinary 400s on the `;codecs=opus` every browser
   // recording carries. See `stripMimeParams`.
-  const result = await cloudinary.uploader.upload(stripMimeParams(dataUrl), {
+  const normalised = stripMimeParams(dataUrl);
+  const result = await cloudinary.uploader.upload(normalised, {
     folder: MESSAGE_AUDIO_FOLDER,
     resource_type: 'video',
+    /**
+     * The AAC copy, made now rather than on first play. A browser that cannot
+     * decode the original (an older iPhone and a Chrome WebM, say) falls back
+     * to `.m4a`, and a copy Cloudinary has to transcode on that request comes
+     * back without byte-range support — which iPhone Safari needs before it
+     * will play audio at all. Asynchronous, so the upload does not wait for it.
+     * Skipped when the original is already MP4/AAC: that one plays everywhere.
+     */
+    ...(isMp4Audio(normalised) ? {} : { eager: [{ format: 'm4a' }], eager_async: true }),
   });
 
   return {

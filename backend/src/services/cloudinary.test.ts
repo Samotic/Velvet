@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   derivePublicId,
   isDestroyableMessageMedia,
+  isMp4Audio,
   isValidAudioDataUrl,
   stripMimeParams,
 } from './cloudinary';
@@ -117,4 +118,17 @@ test('isDestroyableMessageMedia gates on the messages prefix', () => {
   assert.equal(isDestroyableMessageMedia('velvet/avatars/someuser'), false);
   assert.equal(isDestroyableMessageMedia('velvet/messages/../avatars/x'), false);
   assert.equal(isDestroyableMessageMedia(''), false);
+});
+
+/**
+ * Safari records MP4/AAC, which plays everywhere, so it needs no AAC copy;
+ * Chrome's WebM and anything else gets one made at upload.
+ */
+test('isMp4Audio picks out the recordings that need no AAC copy', () => {
+  assert.equal(isMp4Audio('data:audio/mp4;base64,AAAA'), true);
+  assert.equal(isMp4Audio('data:audio/mp4;codecs=mp4a.40.2;base64,AAAA'), true);
+  assert.equal(isMp4Audio('data:audio/x-m4a;base64,AAAA'), true);
+  assert.equal(isMp4Audio('data:audio/webm;base64,AAAA'), false);
+  assert.equal(isMp4Audio('data:audio/ogg;base64,AAAA'), false);
+  assert.equal(isMp4Audio('data:audio/mp4a;base64,AAAA'), false);
 });

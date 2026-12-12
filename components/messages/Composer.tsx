@@ -6,6 +6,22 @@ import { Camera, Check, Close, Mic, Send, Smile, Stop } from '@/components/icons
 import { MAX_VOICE_SECONDS } from '@/lib/messages';
 
 import type { useRecorder } from './useRecorder';
+import { VoiceNote } from './VoiceNote';
+
+/** A finished recording waiting to be checked and sent. */
+export type PendingClip = {
+  blob: Blob;
+  /** Object URL for the local preview; revoked when the clip is done with. */
+  url: string;
+  /** Seconds the recorder measured — a WebM blob reports no duration of its own. */
+  seconds: number;
+  /** One id per recording, sent with every attempt, so a retry is never a second message. */
+  clientId: string;
+  /** False when the clip never rose above silence. */
+  heard: boolean;
+  /** Why the last send failed. The recording stays for a retry. */
+  error: string | null;
+};
 
 /** A small, dependency-free emoji set — enough to react, not a full picker. */
 const EMOJI = [
@@ -38,6 +54,9 @@ export function Composer({
   attaching,
   editing,
   onCancelEdit,
+  pendingClip,
+  onSendClip,
+  onDiscardClip,
 }: {
   draft: string;
   onDraft: (v: string) => void;
@@ -51,6 +70,9 @@ export function Composer({
    *  writing a new one. Changes the primary action, not the layout. */
   editing: boolean;
   onCancelEdit: () => void;
+  pendingClip: PendingClip | null;
+  onSendClip: () => void;
+  onDiscardClip: () => void;
 }) {
   const [showEmoji, setShowEmoji] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -91,6 +113,52 @@ export function Composer({
 
   const empty = !draft.trim();
 
+  if (pendingClip && !recorder.recording) {
+    return (
+      <div className="chat-composer">
+        <div className="chat-composer-inner">
+          <div className="chat-field clip-preview" role="group" aria-label="Voice message preview">
+            <button
+              type="button"
+              className="chat-icon"
+              onClick={onDiscardClip}
+              disabled={attaching}
+              aria-label="Discard recording"
+            >
+              <Close />
+            </button>
+
+            <div className="clip-body">
+              <VoiceNote src={pendingClip.url} duration={pendingClip.seconds || null} />
+              {(pendingClip.error || !pendingClip.heard || attaching) && (
+                <p
+                  className={`clip-note${pendingClip.error ? ' is-error' : ''}`}
+                  role={pendingClip.error ? 'alert' : 'status'}
+                >
+                  {attaching
+                    ? 'Sending…'
+                    : pendingClip.error
+                      ? `${pendingClip.error} Your recording is kept — send it again.`
+                      : 'This recording sounds silent. Check your microphone, or send it anyway.'}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="chat-send"
+              onClick={onSendClip}
+              disabled={attaching}
+              aria-label={pendingClip.error ? 'Try sending the voice message again' : 'Send voice message'}
+            >
+              <Send />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (recorder.recording) {
     return (
       <div className="chat-composer">
@@ -115,7 +183,7 @@ export function Composer({
               type="button"
               className="chat-send"
               onClick={onVoiceNote}
-              aria-label="Send voice message"
+              aria-label="Stop and preview the voice message"
             >
               <Stop />
             </button>
