@@ -72,6 +72,14 @@ function Advisor() {
   const [live, setLive] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  /**
+   * A recording whose transcription failed, kept so it can be sent again
+   * under the same request id — which the server answers from what it already
+   * paid for, if the first attempt did land — instead of being thrown away.
+   */
+  const [heldClip, setHeldClip] = useState<{ blob: Blob; requestId: string; error: string; retryable: boolean } | null>(null);
+  /** A short, non-error voice notice (silence, mic trouble) shown under the field. */
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -311,47 +319,69 @@ function Advisor() {
 
   /* --- voice: the transcript lands in the field to check before sending --- */
 
+  /**
+   * Transcribes one clip. A new clip gets a new request id; retrying a held
+   * clip reuses its id. The send that follows uses the id of the last clip
+   * written out, which the server has marked as already paid for.
+   */
+  const transcribeClip = useCallback(async (clip: Blob, requestId: string) => {
+    setTranscribing(true);
+    setHeldClip(null);
+    setVoiceNote(null);
+    try {
+      const { transcript: words, remaining: left } = await transcribeAiVoice(clip, requestId);
+      voiceRequestId.current = requestId;
+      if (left != null) setRemaining(left);
+      setDraft((prev) => (prev.trim() ? `${prev.trim()} ${words}` : words));
+      inputRef.current?.focus();
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      const message =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : 'The advisor could not write out that recording.';
+      // Silence, an unreadable format and a spent allowance will not change on
+      // a second try; a timeout, a busy model or a dropped connection may.
+      const retryable = !(status === 422 || status === 429 || /quota|used up|resets/i.test(message));
+      setHeldClip({ blob: clip, requestId, error: message, retryable });
+    } finally {
+      setTranscribing(false);
+    }
+  }, []);
+
   const takeClip = useCallback(
-    async (clip: Blob | null) => {
-      if (!clip) return;
-      setTranscribing(true);
-      try {
-        const requestId = voiceRequestId.current ?? newRequestId();
-        const { transcript: words, remaining: left } = await transcribeAiVoice(clip, requestId);
-        voiceRequestId.current = requestId;
-        if (left != null) setRemaining(left);
-        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${words}` : words));
-        inputRef.current?.focus();
-      } catch (err) {
-        toast.bad(err instanceof ApiError ? err.message : 'The advisor could not hear that');
-      } finally {
-        setTranscribing(false);
+    async (clip: Blob | null, heard = true) => {
+      if (!clip || clip.size === 0) return;
+      // Refused before upload: no model call, no charge, and no invented words.
+      if (!heard) {
+        setVoiceNote("I couldn't hear anything in that recording. Check your microphone and try again, or type your question.");
+        return;
       }
+      await transcribeClip(clip, newRequestId());
     },
-    [toast],
+    [transcribeClip],
   );
 
   const takeClipRef = useRef<(clip: Blob | null) => void>(() => {});
   const recorder = useRecorder({
     onAutoStop: (clip, discarded) => {
       if (clip) takeClipRef.current(clip);
-      else if (!discarded) {
-        toast.bad('The recording stopped before any sound was captured — the microphone was interrupted. Try again, or type your question.');
-      }
+      else if (!discarded) setVoiceNote('The recording stopped before any sound was captured — the microphone was interrupted. Try again, or type your question.');
     },
   });
   useEffect(() => {
-    takeClipRef.current = (clip) => void takeClip(clip);
-  }, [takeClip]);
+    takeClipRef.current = (clip) => void takeClip(clip, recorder.wasHeard());
+  }, [takeClip, recorder]);
 
   async function onVoice() {
     if (recorder.recording) {
-      await takeClip(await recorder.stop());
+      const clip = await recorder.stop();
+      await takeClip(clip, recorder.wasHeard());
       return;
     }
-    // The recorder says why the mic could not open; the toast passes it on.
+    setVoiceNote(null);
     const started = await recorder.start();
-    if (!started.ok) toast.bad(micMessage(started.reason));
+    if (!started.ok) setVoiceNote(micMessage(started.reason));
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -500,10 +530,9 @@ function Advisor() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={transcribing ? 'Writing out what you said…' : 'What are you in the mood for?'}
+                placeholder={transcribing ? 'Writing out what you said… (you can keep typing)' : 'What are you in the mood for?'}
                 rows={1}
                 aria-label="Message the advisor"
-                readOnly={transcribing}
               />
               {/* Hidden where the browser cannot record — `getUserMedia` needs a
                   secure context, so on plain http this button could only fail. */}
@@ -521,13 +550,37 @@ function Advisor() {
               <button
                 type="button"
                 className="send-btn"
-                disabled={!draft.trim() || locked}
+                disabled={!draft.trim() || busy}
                 onClick={() => void ask(draft)}
                 aria-label="Send"
               >
                 <Send />
               </button>
             </div>
+          )}
+
+          {heldClip && !recorder.recording && (
+            <div className="ai-voice-held" role="alert">
+              <span>{heldClip.error}</span>
+              {heldClip.retryable && (
+                <button
+                  type="button"
+                  className="ai-retry"
+                  disabled={transcribing}
+                  onClick={() => void transcribeClip(heldClip.blob, heldClip.requestId)}
+                >
+                  Try again
+                </button>
+              )}
+              <button type="button" className="ai-voice-discard" onClick={() => setHeldClip(null)}>
+                {heldClip.retryable ? 'Discard' : 'Dismiss'}
+              </button>
+            </div>
+          )}
+          {voiceNote && !recorder.recording && !heldClip && (
+            <p className="ai-voice-note" role="status">
+              {voiceNote}
+            </p>
           )}
 
           <p className="composer-note">
