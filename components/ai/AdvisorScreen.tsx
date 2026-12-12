@@ -8,16 +8,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/Toast';
-import { Close, Mic, Send, Sparkle, Stop, VelvetMark } from '@/components/icons';
+import { Close, Mic, Plus, Send, Sparkle, Stop, VelvetMark } from '@/components/icons';
 import { Avatar } from '@/components/ui/Avatar';
 import { ApiError } from '@/lib/api';
 import {
   AI_DAILY_MESSAGES,
   getAiHistory,
+  newRequestId,
   parseAiContent,
-  sendAiMessage,
-  sendAiVoiceNote,
+  startNewConversation,
+  streamAiMessage,
+  streamingText,
   SUGGESTED_QUESTIONS,
+  transcribeAiVoice,
 } from '@/lib/ai';
 import { useRecorder } from '@/components/messages/useRecorder';
 import { MAX_VOICE_SECONDS } from '@/lib/messages';
@@ -25,12 +28,36 @@ import { hrefFor, TYPE_LABEL, type AiMessage, type WatchStats } from '@/lib/cont
 import { moodLabel } from '@/lib/onboarding';
 import { getWatchStats } from '@/lib/ratings';
 
+/** How often a pending answer is re-read from the server, and for how long. */
+const POLL_MS = 2500;
+const POLL_FOR_MS = 3 * 60_000;
+
+/** Timings of the last question, readable from the console and by tests. */
+declare global {
+  interface Window {
+    __velvetAi?: { feedbackMs?: number; firstTextMs?: number; doneMs?: number; requestId?: string };
+  }
+}
+
 export function AdvisorScreen() {
   return (
     <ProtectedRoute>
       <Advisor />
     </ProtectedRoute>
   );
+}
+
+/** A question the server refused before storing it (the daily cap, no connection). */
+function localFailure(code: string, message: string): AiMessage['error'] {
+  return { code, message };
+}
+
+function retryable(m: AiMessage): boolean {
+  // Retrying cannot help a refusal, the user's own daily cap, or the server's
+  // spent model quota; everything else (a timeout, an overload) it can.
+  const final = ['blocked', 'limit', 'quota'];
+  if (m.status === 'failed') return !final.includes(m.error?.code ?? '');
+  return Boolean(m.fallback) && !final.includes(m.error?.code ?? '');
 }
 
 function Advisor() {
@@ -41,16 +68,45 @@ function Advisor() {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [stats, setStats] = useState<WatchStats | null>(null);
   const [draft, setDraft] = useState('');
-  const [thinking, setThinking] = useState(false);
+  /** Text of the answer being written, by requestId. Cleared when it lands. */
+  const [live, setLive] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
 
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** Synchronous guard: a double click lands before React re-renders `busy`. */
+  const busyRef = useRef(false);
+  /** Requests this tab is reading a stream for; polling leaves those alone. */
+  const streaming = useRef(new Set<string>());
   /** Guards the `?q=` autosend so a re-render can't fire it twice. */
   const autoSent = useRef(false);
+  /** A transcribed question is already paid for under this id. */
+  const voiceRequestId = useRef<string | null>(null);
 
-  /* --- initial load ----------------------------------------------------- */
+  /* --- loading and restoring --------------------------------------------- */
+
+  /**
+   * The server's thread is the truth. A question this tab could not get stored
+   * at all (refused for the daily cap, or no connection) exists only here, so
+   * it is kept on top of a reload rather than silently vanishing.
+   */
+  const applyServer = useCallback((server: AiMessage[]) => {
+    setMessages((prev) => {
+      const known = new Set(server.map((m) => m.requestId).filter(Boolean));
+      const localOnly = prev.filter(
+        (m) => m.id.startsWith('local-') && (!m.requestId || !known.has(m.requestId)),
+      );
+      // A stream this tab is still reading is fresher than the stored row.
+      const merged = server.map((m) => {
+        if (m.role !== 'assistant' || !m.requestId || !streaming.current.has(m.requestId)) return m;
+        return prev.find((p) => p.role === 'assistant' && p.requestId === m.requestId) ?? m;
+      });
+      return [...merged, ...localOnly];
+    });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,67 +115,177 @@ function Advisor() {
       getWatchStats().catch(() => null),
     ])
       .then(([history, s]) => {
-        setMessages(history);
+        applyServer(history);
         setStats(s);
       })
       .finally(() => setReady(true));
     return () => controller.abort();
-  }, []);
+  }, [applyServer]);
+
+  /**
+   * An answer can be pending without this tab reading its stream: after a
+   * reload, on a second device, or when the connection dropped mid-answer.
+   * The server keeps working either way, so the thread is re-read until it
+   * lands — or until the server marks it interrupted, which offers Retry.
+   */
+  const waiting = messages.some(
+    (m) => m.role === 'assistant' && m.status === 'pending' && !streaming.current.has(m.requestId ?? ''),
+  );
+  useEffect(() => {
+    if (!waiting) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - started > POLL_FOR_MS) {
+        window.clearInterval(timer);
+        return;
+      }
+      getAiHistory()
+        .then(applyServer)
+        .catch(() => {});
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [waiting, applyServer]);
 
   /* --- scrolling -------------------------------------------------------- */
 
-  // Pin to the bottom whenever the log grows or the indicator appears.
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, thinking]);
+  }, [messages, live]);
 
-  /* --- sending ---------------------------------------------------------- */
+  /* --- asking ------------------------------------------------------------ */
 
-  const send = useCallback(
-    async (text: string) => {
+  const patchAnswer = useCallback((requestId: string, patch: Partial<AiMessage> | AiMessage) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.role === 'assistant' && m.requestId === requestId ? { ...m, ...patch } : m)),
+    );
+  }, []);
+
+  /**
+   * Sends one question, or re-sends one that failed. A retry carries the same
+   * requestId, so the server reuses the stored question instead of writing a
+   * second copy, and the bubble on screen is the one already there.
+   */
+  const ask = useCallback(
+    async (text: string, retryOf?: string) => {
       const body = text.trim();
-      if (!body || thinking) return;
+      if (!body || busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
 
-      // Show the user's turn immediately with a provisional id; the server's
-      // canonical copy arrives with the response.
-      const provisional: AiMessage = {
-        id: `local-${Date.now()}`,
-        role: 'user',
-        content: body,
-        suggestions: [],
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, provisional]);
-      setDraft('');
-      setThinking(true);
+      const requestId = retryOf ?? voiceRequestId.current ?? newRequestId();
+      if (!retryOf) voiceRequestId.current = null;
+      const t0 = performance.now();
+      const timings: NonNullable<Window['__velvetAi']> = { requestId };
+      window.__velvetAi = timings;
+      performance.mark('velvet-ai:send');
 
+      if (retryOf) {
+        patchAnswer(requestId, { status: 'pending', error: null, fallback: false, content: '', media: [] });
+      } else {
+        const now = new Date().toISOString();
+        setMessages((prev) => [
+          ...prev,
+          { id: `local-u-${requestId}`, role: 'user', content: body, suggestions: [], createdAt: now, requestId },
+          {
+            id: `local-a-${requestId}`,
+            role: 'assistant',
+            content: '',
+            suggestions: [],
+            createdAt: now,
+            requestId,
+            status: 'pending',
+          },
+        ]);
+        setDraft('');
+      }
+      // Measured after the browser has painted the bubble, not when state was set.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          timings.feedbackMs = Math.round(performance.now() - t0);
+          performance.mark('velvet-ai:feedback');
+        }),
+      );
+
+      let accepted = false;
+      let settled = false;
+      streaming.current.add(requestId);
       try {
-        const res = await sendAiMessage(body);
-        setMessages((prev) => [...prev, res.message]);
-        setRemaining(res.remaining);
+        await streamAiMessage(body, requestId, {
+          onAccepted: ({ userMessage, messageId }) => {
+            accepted = true;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.requestId !== requestId) return m;
+                return m.role === 'user' ? { ...userMessage, requestId } : { ...m, id: messageId };
+              }),
+            );
+          },
+          onDelta: (chunk) => {
+            if (timings.firstTextMs == null) {
+              timings.firstTextMs = Math.round(performance.now() - t0);
+              performance.mark('velvet-ai:first-text');
+            }
+            setLive((prev) => ({ ...prev, [requestId]: (prev[requestId] ?? '') + chunk }));
+          },
+          onDone: ({ message, remaining: left }) => {
+            settled = true;
+            timings.doneMs = Math.round(performance.now() - t0);
+            performance.mark('velvet-ai:done');
+            patchAnswer(requestId, message);
+            if (left != null) setRemaining(left);
+          },
+          onPending: ({ message }) => {
+            // Already being answered elsewhere; polling picks it up.
+            settled = true;
+            patchAnswer(requestId, message);
+          },
+          onError: (e) => {
+            settled = true;
+            patchAnswer(requestId, { status: 'failed', error: { code: e.code, message: e.message } });
+          },
+        });
+        if (!settled) {
+          // The connection closed without an ending. If the server had the
+          // question it is still answering it, so this waits rather than fails.
+          patchAnswer(
+            requestId,
+            accepted
+              ? { status: 'pending' }
+              : { status: 'failed', error: localFailure('network', 'The connection dropped. Try again.') },
+          );
+        }
       } catch (err) {
-        // Roll the optimistic turn back so the log doesn't show a question
-        // that was never actually answered.
-        setMessages((prev) => prev.filter((m) => m.id !== provisional.id));
-        setDraft(body);
-
-        /**
-         * The server's own sentence, always — it is the only thing that knows
-         * which of these happened: no key configured, the model's daily quota
-         * spent, the provider briefly overloaded, the daily per-account cap
-         * reached, or the question refused. This used to answer every 503 with
-         * "not configured", so a server whose model quota had run out told
-         * everyone it had never been set up.
-         */
-        toast.bad(err instanceof ApiError ? err.message : 'The advisor could not reply');
+        if (accepted) {
+          patchAnswer(requestId, { status: 'pending' });
+        } else {
+          const status = err instanceof ApiError ? err.status : 0;
+          const message = err instanceof ApiError ? err.message : 'The advisor could not reply just now. Try again.';
+          // 429 here is this account's own daily allowance, not the provider's.
+          patchAnswer(requestId, {
+            status: 'failed',
+            error: localFailure(status === 429 ? 'limit' : status === 0 ? 'network' : 'error', message),
+          });
+        }
       } finally {
-        setThinking(false);
+        streaming.current.delete(requestId);
+        setLive((prev) => {
+          const next = { ...prev };
+          delete next[requestId];
+          return next;
+        });
+        busyRef.current = false;
+        setBusy(false);
         inputRef.current?.focus();
       }
     },
-    [thinking, toast],
+    [patchAnswer],
   );
+
+  function retry(answer: AiMessage) {
+    const question = messages.find((m) => m.role === 'user' && m.requestId === answer.requestId);
+    if (question && answer.requestId) void ask(question.content, answer.requestId);
+  }
 
   // A question arriving via `?q=` (from a detail page's "Ask AI") sends itself
   // once the history has loaded, so it lands after any prior conversation.
@@ -128,47 +294,52 @@ function Advisor() {
     const q = params.get('q');
     if (!q) return;
     autoSent.current = true;
-    void send(q);
-  }, [ready, params, send]);
+    void ask(q);
+  }, [ready, params, ask]);
 
-  /**
-   * Asks a spoken question.
-   *
-   * No optimistic bubble, unlike the typed path: until the server has
-   * transcribed the clip nobody — including the person who recorded it —
-   * knows what it says, so there is nothing honest to show. The thinking
-   * indicator covers the wait, and the user's turn arrives already written.
-   */
-  const sendClip = useCallback(
+  async function onNewConversation() {
+    if (busyRef.current) return;
+    try {
+      await startNewConversation();
+      setMessages([]);
+      setLive({});
+      inputRef.current?.focus();
+    } catch (err) {
+      toast.bad(err instanceof ApiError ? err.message : 'Could not start a new conversation');
+    }
+  }
+
+  /* --- voice: the transcript lands in the field to check before sending --- */
+
+  const takeClip = useCallback(
     async (clip: Blob | null) => {
-      if (!clip || thinking) return;
-
-      setThinking(true);
+      if (!clip) return;
+      setTranscribing(true);
       try {
-        const res = await sendAiVoiceNote(clip);
-        // Both turns: the transcript the server heard, then the reply to it.
-        setMessages((prev) => [...prev, ...(res.userMessage ? [res.userMessage] : []), res.message]);
-        setRemaining(res.remaining);
+        const requestId = voiceRequestId.current ?? newRequestId();
+        const { transcript: words, remaining: left } = await transcribeAiVoice(clip, requestId);
+        voiceRequestId.current = requestId;
+        if (left != null) setRemaining(left);
+        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${words}` : words));
+        inputRef.current?.focus();
       } catch (err) {
         toast.bad(err instanceof ApiError ? err.message : 'The advisor could not hear that');
       } finally {
-        setThinking(false);
-        inputRef.current?.focus();
+        setTranscribing(false);
       }
     },
-    [thinking, toast],
+    [toast],
   );
 
-  const sendClipRef = useRef<(clip: Blob | null) => void>(() => {});
-  const recorder = useRecorder({ onAutoStop: (clip) => sendClipRef.current(clip) });
+  const takeClipRef = useRef<(clip: Blob | null) => void>(() => {});
+  const recorder = useRecorder({ onAutoStop: (clip) => takeClipRef.current(clip) });
   useEffect(() => {
-    sendClipRef.current = (clip) => void sendClip(clip);
-  }, [sendClip]);
+    takeClipRef.current = (clip) => void takeClip(clip);
+  }, [takeClip]);
 
-  /** Starts recording, or ends the one in progress and sends it. */
   async function onVoice() {
     if (recorder.recording) {
-      await sendClip(await recorder.stop());
+      await takeClip(await recorder.stop());
       return;
     }
     if (!(await recorder.start())) toast.bad('Velvet could not reach your microphone');
@@ -178,11 +349,12 @@ function Advisor() {
     // Enter sends; Shift+Enter is a newline.
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void send(draft);
+      void ask(draft);
     }
   }
 
   const isPro = user?.isPro ?? false;
+  const locked = busy || transcribing;
 
   return (
     <div className="ai-shell">
@@ -237,13 +409,7 @@ function Advisor() {
         <div className="ai-suggestions">
           <div className="ai-side-label">Try asking</div>
           {SUGGESTED_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              className="ai-suggestion"
-              disabled={thinking}
-              onClick={() => void send(q)}
-            >
+            <button key={q} type="button" className="ai-suggestion" disabled={locked} onClick={() => void ask(q)}>
               {q}
             </button>
           ))}
@@ -252,8 +418,16 @@ function Advisor() {
 
       {/* ------------------------------- chat ------------------------------- */}
       <div className="ai-main">
+        {messages.length > 0 && (
+          <div className="ai-head">
+            <button type="button" className="ai-new" disabled={locked} onClick={() => void onNewConversation()}>
+              <Plus /> New conversation
+            </button>
+          </div>
+        )}
+
         <div className="ai-log" ref={logRef}>
-          {ready && messages.length === 0 && !thinking && (
+          {ready && messages.length === 0 && (
             <div className="empty" style={{ margin: 'auto' }}>
               <div className="empty-ic">
                 <Sparkle />
@@ -268,7 +442,7 @@ function Advisor() {
                   which is hidden below 1024px. */}
               <div className="ai-starters">
                 {SUGGESTED_QUESTIONS.slice(0, 4).map((q) => (
-                  <button key={q} type="button" className="chip" disabled={thinking} onClick={() => void send(q)}>
+                  <button key={q} type="button" className="chip" disabled={locked} onClick={() => void ask(q)}>
                     {q}
                   </button>
                 ))}
@@ -277,112 +451,27 @@ function Advisor() {
           )}
 
           {messages.map((m) => (
-            <div key={m.id} className={`msg ${m.role === 'user' ? 'from-me' : 'from-ai'}`}>
-              {m.role === 'assistant' && (
-                <span className="msg-avatar" aria-hidden>
-                  <VelvetMark size={17} />
-                </span>
-              )}
-
-              <div style={{ minWidth: 0 }}>
-                <div className="msg-bubble">
-                  {parseAiContent(m.content).map((seg, i) =>
-                    seg.href ? (
-                      <Link key={i} href={seg.href}>
-                        {seg.text}
-                      </Link>
-                    ) : (
-                      <span key={i}>{seg.text}</span>
-                    ),
-                  )}
-                </div>
-
-                {/*
-                  Posters for the titles this reply recommended. Resolved from
-                  the catalogue, never generated — see AiMedia.
-
-                  CatalogImage, which is where the reasoning for keeping TMDB
-                  and IGDB artwork off the optimiser now lives — this row was
-                  the first place to opt out and is no longer the exception.
-
-                  The wrapper holds the ratio, so the row is the right height
-                  before a byte arrives and the thread does not jump.
-                */}
-                {m.role === 'assistant' && (m.media?.length ?? 0) > 0 && (
-                  <div className="ai-media">
-                    {m.media!.map((art) => (
-                      <Link
-                        key={`${art.contentType}-${art.contentId}`}
-                        href={hrefFor(art.contentType, art.contentId)}
-                        className="ai-pick"
-                      >
-                        <span className="ai-media-item" style={{ aspectRatio: String(art.aspect) }}>
-                          <CatalogImage src={art.url} alt="" variant="card" sizes="72px" />
-                        </span>
-                        <span className="ai-pick-text">
-                          <span className="ai-pick-type">{TYPE_LABEL[art.contentType]}</span>
-                          <span className="ai-pick-title">{art.title}</span>
-                          <span className="ai-pick-go">View title →</span>
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                )}
-
-                {m.role === 'assistant' && m.suggestions.length > 0 && (
-                  <div className="msg-chips">
-                    {m.suggestions.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        className="chip chip-sm"
-                        disabled={thinking}
-                        onClick={() => void send(s)}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
+            <Turn
+              key={m.requestId ? `${m.role}-${m.requestId}` : m.id}
+              m={m}
+              liveText={m.requestId ? live[m.requestId] : undefined}
+              locked={locked}
+              onAsk={(q) => void ask(q)}
+              onRetry={() => retry(m)}
+            />
           ))}
-
-          {thinking && (
-            <div className="msg from-ai">
-              <span className="msg-avatar" aria-hidden>
-                <VelvetMark size={17} />
-              </span>
-              <div className="msg-bubble" style={{ padding: 0 }}>
-                <span className="typing" aria-label="Velvet is thinking">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="composer">
           {recorder.recording ? (
-            /* The field is replaced rather than disabled: there is nothing to
-               type into while recording, and a dead textarea beside a live
-               timer invites the user to try. */
             <div className="composer-row recording">
-              <button
-                type="button"
-                className="ai-mic"
-                onClick={recorder.cancel}
-                aria-label="Discard recording"
-              >
+              <button type="button" className="ai-mic" onClick={recorder.cancel} aria-label="Discard recording">
                 <Close />
               </button>
               <div className="rec-state">
                 <span className="rec-dot" aria-hidden="true" />
                 <span className="rec-time">
-                  {Math.floor(recorder.seconds / 60)}:
-                  {String(recorder.seconds % 60).padStart(2, '0')}
+                  {Math.floor(recorder.seconds / 60)}:{String(recorder.seconds % 60).padStart(2, '0')}
                 </span>
                 <span className="rec-hint">{MAX_VOICE_SECONDS - recorder.seconds}s left</span>
               </div>
@@ -390,7 +479,7 @@ function Advisor() {
                 type="button"
                 className="send-btn"
                 onClick={() => void onVoice()}
-                aria-label="Send voice question"
+                aria-label="Stop and write out what I said"
               >
                 <Stop />
               </button>
@@ -402,9 +491,10 @@ function Advisor() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder="What are you in the mood for?"
+                placeholder={transcribing ? 'Writing out what you said…' : 'What are you in the mood for?'}
                 rows={1}
                 aria-label="Message the advisor"
+                readOnly={transcribing}
               />
               {/* Hidden where the browser cannot record — `getUserMedia` needs a
                   secure context, so on plain http this button could only fail. */}
@@ -412,7 +502,7 @@ function Advisor() {
                 <button
                   type="button"
                   className="ai-mic"
-                  disabled={thinking}
+                  disabled={locked}
                   onClick={() => void onVoice()}
                   aria-label="Ask by voice"
                 >
@@ -422,8 +512,8 @@ function Advisor() {
               <button
                 type="button"
                 className="send-btn"
-                disabled={!draft.trim() || thinking}
-                onClick={() => void send(draft)}
+                disabled={!draft.trim() || locked}
+                onClick={() => void ask(draft)}
                 aria-label="Send"
               >
                 <Send />
@@ -432,13 +522,154 @@ function Advisor() {
           )}
 
           <p className="composer-note">
-            {isPro
-              ? 'Unlimited messages'
-              : remaining !== null
-                ? `${remaining} ${remaining === 1 ? 'message' : 'messages'} left today`
-                : `${AI_DAILY_MESSAGES} messages a day · resets each morning`}
+            {transcribing
+              ? 'Check the words, then send'
+              : isPro
+                ? 'Unlimited messages'
+                : remaining !== null
+                  ? `${remaining} ${remaining === 1 ? 'message' : 'messages'} left today`
+                  : `${AI_DAILY_MESSAGES} messages a day · resets each morning`}
           </p>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+
+function Turn({
+  m,
+  liveText,
+  locked,
+  onAsk,
+  onRetry,
+}: {
+  m: AiMessage;
+  liveText?: string;
+  locked: boolean;
+  onAsk: (q: string) => void;
+  onRetry: () => void;
+}) {
+  if (m.role === 'user') {
+    return (
+      <div className="msg from-me">
+        <div style={{ minWidth: 0 }}>
+          <div className="msg-bubble">{m.content}</div>
+        </div>
+      </div>
+    );
+  }
+
+  const pending = m.status === 'pending';
+  const failed = m.status === 'failed';
+  const shown = pending && liveText ? streamingText(liveText) : '';
+
+  return (
+    <div className="msg from-ai" aria-busy={pending || undefined}>
+      <span className="msg-avatar" aria-hidden>
+        <VelvetMark size={17} />
+      </span>
+
+      <div style={{ minWidth: 0 }}>
+        {pending && !shown && (
+          <div className="msg-bubble ai-pending" role="status">
+            <span className="typing" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="ai-pending-label">Thinking…</span>
+          </div>
+        )}
+
+        {pending && shown && (
+          <div className="msg-bubble" aria-live="polite">
+            {shown}
+            <span className="ai-caret" aria-hidden />
+          </div>
+        )}
+
+        {failed && (
+          <div className="msg-bubble ai-error" role="alert">
+            <span>{m.error?.message ?? 'The advisor could not reply just now.'}</span>
+            {retryable(m) && (
+              <button type="button" className="ai-retry" disabled={locked} onClick={onRetry}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {!pending && !failed && (
+          <div className="msg-bubble">
+            {parseAiContent(m.content).map((seg, i) =>
+              seg.href ? (
+                <Link key={i} href={seg.href}>
+                  {seg.text}
+                </Link>
+              ) : (
+                <span key={i}>{seg.text}</span>
+              ),
+            )}
+          </div>
+        )}
+
+        {m.fallback && !pending && (
+          <p className="ai-fallback-note">
+            {m.error?.code === 'quota' && m.error.message
+              ? `${m.error.message} Meanwhile, these are catalogue matches, not a full answer.`
+              : 'These are catalogue matches, not a full answer.'}{' '}
+            {retryable(m) && (
+              <button type="button" className="ai-retry" disabled={locked} onClick={onRetry}>
+                Retry
+              </button>
+            )}
+          </p>
+        )}
+
+        {/*
+          Each card is a title the server matched to a real catalogue id, so
+          its link always lands on a real page. Never generated artwork.
+        */}
+        {!pending && (m.media?.length ?? 0) > 0 && (
+          <div className="ai-media">
+            {m.media!.map((art) => {
+              const meta = [
+                TYPE_LABEL[art.contentType],
+                art.year || null,
+                art.runtimeMinutes ? `${art.runtimeMinutes} min` : null,
+              ].filter(Boolean);
+              return (
+                <Link
+                  key={`${art.contentType}-${art.contentId}`}
+                  href={hrefFor(art.contentType, art.contentId)}
+                  className="ai-pick"
+                >
+                  <span className="ai-media-item" style={{ aspectRatio: String(art.aspect) }}>
+                    <CatalogImage src={art.url} alt="" variant="card" sizes="72px" />
+                  </span>
+                  <span className="ai-pick-text">
+                    <span className="ai-pick-type">{meta.join(' · ')}</span>
+                    <span className="ai-pick-title">{art.title}</span>
+                    {art.reason && <span className="ai-pick-reason">{art.reason}</span>}
+                    <span className="ai-pick-go">View title →</span>
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+
+        {!pending && !failed && m.suggestions.length > 0 && (
+          <div className="msg-chips">
+            {m.suggestions.map((s) => (
+              <button key={s} type="button" className="chip chip-sm" disabled={locked} onClick={() => onAsk(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

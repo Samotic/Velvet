@@ -294,6 +294,10 @@ export interface AiMedia {
   kind: 'poster';
   /** Width ÷ height. Reserves the box before the bytes land. */
   aspect: number;
+  year?: string | null;
+  runtimeMinutes?: number | null;
+  /** The advisor's sentence on why this pick fits. */
+  reason?: string;
 }
 
 export interface AiMessage {
@@ -305,6 +309,14 @@ export interface AiMessage {
   /** Up to three posters for the titles this reply recommended. */
   media?: AiMedia[];
   createdAt: string;
+  /** `pending` while being answered; `failed` when it could not be. Older rows omit it. */
+  status?: 'pending' | 'complete' | 'failed';
+  /** The key of the question this turn belongs to; a retry reuses it. */
+  requestId?: string | null;
+  /** Why the answer failed, or why it fell back to catalogue matches. */
+  error?: { code: string; message: string } | null;
+  /** Answered from verified catalogue matches because the model could not. */
+  fallback?: boolean;
 }
 
 /** What `POST /api/ai/chat` returns. */

@@ -305,6 +305,130 @@ body:has(.v2-theme) .toast i {
   color: var(--v2-accent);
   font-weight: 500;
 }
+/* The pending answer, the error with its Retry, the fallback note, and the
+   one line of "why this pick" on a card. Red only on the controls. */
+.v2-theme .ai-head {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px 0;
+}
+.v2-theme .ai-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: var(--v2-radius-pill);
+  background: transparent;
+  color: var(--v2-ink);
+  font: 500 14px var(--v2-font-ui);
+  cursor: pointer;
+}
+.v2-theme .ai-new svg {
+  width: 16px;
+  height: 16px;
+}
+.v2-theme .ai-new:hover:not(:disabled) {
+  border-color: var(--v2-accent);
+  color: var(--v2-accent);
+}
+.v2-theme .ai-new:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.v2-theme .ai-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.v2-theme .ai-pending .typing {
+  padding: 0;
+}
+.v2-theme .ai-pending-label {
+  font-size: 14px;
+  color: var(--v2-muted);
+}
+.v2-theme .ai-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--v2-muted);
+  animation: v2-caret 1s steps(2) infinite;
+}
+@keyframes v2-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.v2-theme .ai-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  border: 1px solid var(--v2-line-strong);
+  color: var(--v2-ink);
+}
+.v2-theme .ai-error::before {
+  content: '!';
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--v2-danger);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.v2-theme .ai-error > span {
+  flex: 1 1 200px;
+}
+.v2-theme .ai-retry {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--v2-accent);
+  border-radius: var(--v2-radius-pill);
+  background: transparent;
+  color: var(--v2-accent);
+  font: 600 14px var(--v2-font-ui);
+  cursor: pointer;
+}
+.v2-theme .ai-retry:hover:not(:disabled) {
+  background: var(--v2-accent-wash);
+}
+.v2-theme .ai-retry:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.v2-theme .ai-fallback-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--v2-muted);
+}
+.v2-theme .ai-pick-reason {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--v2-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v2-theme .ai-pick {
+  width: 300px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-theme .ai-caret {
+    animation: none;
+  }
+}
 
 /* --- Messages ------------------------------------------------------------------
    Soft neutral bubbles; yours carry a light warm-red tint and a hairline so
