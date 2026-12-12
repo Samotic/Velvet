@@ -516,6 +516,39 @@ body:has(.v2-theme) .toast i {
   font-family: var(--v2-font-ui);
 }
 
+/* --- voice: the Advisor's kept clip and notices ------------------------- */
+.v2-theme .ai-voice-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: var(--v2-radius);
+  background: var(--v2-surface);
+  color: var(--v2-ink);
+  font-size: 14px;
+}
+.v2-theme .ai-voice-held > span {
+  flex: 1 1 220px;
+}
+.v2-theme .ai-voice-discard {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--v2-muted);
+  font: 500 14px var(--v2-font-ui);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.v2-theme .ai-voice-note {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--v2-ink);
+}
+
 /* --- voice: the message preview row ------------------------------------- */
 .v2-theme .chat-field.clip-preview {
   align-items: center;
