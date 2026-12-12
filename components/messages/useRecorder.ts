@@ -50,7 +50,15 @@ export function micMessage(reason: MicFailure): string {
  */
 const HEARD_PEAK = 0.02;
 
-export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } = {}) {
+/**
+ * `onAutoStop` runs when a recording ends without the user pressing stop. `clip`
+ * is null when it was discarded, or when the browser ended it before any audio
+ * was captured — `discarded` tells the two apart, so the second can be said
+ * out loud instead of the composer silently resetting.
+ */
+export function useRecorder(
+  opts: { onAutoStop?: (clip: Blob | null, discarded: boolean) => void } = {},
+) {
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [supported, setSupported] = useState(false);
@@ -180,7 +188,6 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
     recorder.onstop = () => {
       const settle = settleRef.current;
       settleRef.current = null;
-      const auto = autoRef.current;
       autoRef.current = false;
       // Unmeasured counts as heard: a false "silent" would block a real question.
       heardRef.current = peakRef.current === null || peakRef.current >= HEARD_PEAK;
@@ -197,16 +204,24 @@ export function useRecorder(opts: { onAutoStop?: (clip: Blob | null) => void } =
         return;
       }
       /**
-       * The ceiling stopped it, so nobody is awaiting `stop()` and there is no
-       * promise to settle. Without this the Blob was built and dropped: a clip
-       * that ran the full two minutes vanished with no send and no error.
+       * Nobody is awaiting `stop()`: the ceiling stopped it, or the browser did —
+       * a phone call, another app taking the microphone, Safari going to the
+       * background, headphones disconnecting. Either way the clip is handed on
+       * so it reaches the preview. Only the ceiling used to be handled, so a
+       * recording the browser ended vanished with no preview and no error
+       * (reproduced in WebKit). A discarded recording arrives here as `null`.
        */
-      if (auto) onAutoStopRef.current?.(clip);
+      onAutoStopRef.current?.(clip && clip.size > 0 ? clip : null, discardRef.current);
     };
 
     recorderRef.current = recorder;
     streamRef.current = stream;
-    recorder.start();
+    /**
+     * A slice every second, not one blob at the end. Stopped abruptly — the
+     * track ended under it — WebKit delivered no data at all, so everything
+     * recorded was lost; with slices, everything up to the last second survives.
+     */
+    recorder.start(1000);
     setRecording(true);
     setSeconds(0);
 
