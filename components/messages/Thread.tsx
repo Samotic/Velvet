@@ -146,7 +146,14 @@ export function Thread({ userId }: { userId: string }) {
    * instead of reordering the whole body around a two-minute timer.
    */
   const sendClipRef = useRef<(clip: Blob | null) => void>(() => {});
-  const recorder = useRecorder({ onAutoStop: (clip) => sendClipRef.current(clip) });
+  const recorder = useRecorder({
+    onAutoStop: (clip, discarded) => {
+      if (clip) sendClipRef.current(clip);
+      else if (!discarded) {
+        toast.bad('The recording stopped before any sound was captured — the microphone was interrupted. Try again.');
+      }
+    },
+  });
   /** A finished recording waiting to be checked and sent — or kept after a failed send. */
   const [pendingClip, setPendingClip] = useState<PendingClip | null>(null);
   /** The recorder's last reading, for the preview's length (a WebM blob has none). */

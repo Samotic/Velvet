@@ -332,7 +332,14 @@ function Advisor() {
   );
 
   const takeClipRef = useRef<(clip: Blob | null) => void>(() => {});
-  const recorder = useRecorder({ onAutoStop: (clip) => takeClipRef.current(clip) });
+  const recorder = useRecorder({
+    onAutoStop: (clip, discarded) => {
+      if (clip) takeClipRef.current(clip);
+      else if (!discarded) {
+        toast.bad('The recording stopped before any sound was captured — the microphone was interrupted. Try again, or type your question.');
+      }
+    },
+  });
   useEffect(() => {
     takeClipRef.current = (clip) => void takeClip(clip);
   }, [takeClip]);
