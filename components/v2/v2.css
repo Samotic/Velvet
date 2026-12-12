@@ -264,7 +264,7 @@
 .v2-theme .v2-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 3px;
   font-size: 30px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -445,7 +445,7 @@
   }
   .v2-theme .v2-brand {
     font-size: 26px;
-    gap: 8px;
+    gap: 2px;
   }
   .v2-theme .v2-brand-mark {
     width: 28px;
