@@ -71,7 +71,16 @@ const MAX_AUDIO_BASE64_LENGTH = Math.ceil((MAX_AUDIO_BYTES * 4) / 3);
  * Safari emits `audio/mp4`, Firefox `audio/ogg`; all three are listed.
  */
 const AUDIO_DATA_URL_RE =
-  /^data:audio\/(webm|ogg|mp4|mpeg|wav|aac|x-m4a)(?:;[\w-]+=[\w.-]+)*;base64,[A-Za-z0-9+/=]+$/;
+  /^data:audio\/(webm|ogg|mp4|mpeg|wav|aac|x-m4a)(?:;\s*[\w-]+=(?:"[^";,]*"|[\w.-]+))*;base64,[A-Za-z0-9+/=]+$/i;
+
+/*
+ * The `\s*` and the quoted value are not decoration. Safari labels its
+ * recordings `audio/webm; codecs=opus` and `audio/mp4; codecs=mp4a.40.2` —
+ * with a space — and before this accepted it, every voice note recorded on an
+ * iPhone was refused with "That recording could not be read", whatever was
+ * said and in whatever language. Quoted values (`codecs="opus"`) are what the
+ * MIME grammar allows, so they are accepted too.
+ */
 
 export function isValidAudioDataUrl(v: unknown): v is string {
   return typeof v === 'string' && v.length <= MAX_AUDIO_BASE64_LENGTH && AUDIO_DATA_URL_RE.test(v);
@@ -98,7 +107,7 @@ export function isValidAudioDataUrl(v: unknown): v is string {
  */
 export function stripMimeParams(dataUrl: string): string {
   return dataUrl.replace(
-    /^data:([\w-]+\/[\w.+-]+)(?:;[\w-]+=[^;,]+)*;base64,/,
+    /^data:([\w-]+\/[\w.+-]+)(?:;\s*[\w-]+=(?:"[^";,]*"|[^;,]+))*;base64,/,
     'data:$1;base64,',
   );
 }
