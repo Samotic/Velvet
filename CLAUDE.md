@@ -1044,6 +1044,18 @@ resolves to Gemini rather than silently falling back to the retired provider.
   under it is not charged again. The mark is in memory: after a restart the
   send is charged normally, which can cost the user a message, never the
   operator an uncounted call.
+- **One request id per clip; a retry reuses it.** The prepaid mark also keeps
+  the transcript, so a retried clip whose first response was lost gets its
+  words back (`repeated: true`) with no model call and no charge. A new clip
+  gets a new id, so two recordings are two transcriptions, paid for once each.
+- **A silent clip is refused before upload.** Asked to "reply with nothing"
+  for silence, Gemini invented a sentence ("The house was filled with the smell
+  of warm milk…") and the user was charged for it. The client measures loudness
+  and never sends a clip that stayed silent; the prompt now asks for the
+  `NO_SPEECH` sentinel (`withoutNoSpeech` in `gemini.ts`) as the second line.
+- **A failed transcription keeps the clip** with Try again — except silence,
+  an unreadable format and a spent allowance, which a retry cannot fix. Typing
+  stays available while a clip is being written out.
 - **The allowance is taken before any model call, and refunded on failure.**
   It used to be taken *after* transcription, so a clip with no speech cost the
   user nothing — true, and it also meant the quota bounded nothing at all for
