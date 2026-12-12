@@ -44,6 +44,14 @@ export interface AIProvider {
   chat(messages: ChatMessage[], opts?: ChatOptions): Promise<ChatResult>;
   stream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<string>;
   /**
+   * Streams one answer with deadlines and model fallback, calling `onDelta`
+   * per piece. Optional: a provider without it is called through `chat`.
+   */
+  chatStream?(
+    messages: ChatMessage[],
+    opts: ChatOptions & { onDelta?: (text: string) => void; onModel?: (model: string) => void },
+  ): Promise<ChatResult & { firstTextMs: number | null }>;
+  /**
    * Speech to text, when the provider can do it.
    *
    * Optional on the interface rather than required-and-throwing, so
@@ -121,6 +129,22 @@ export const BLOCKING_FINISH_REASONS = new Set([
   'IMAGE_SAFETY',
   'IMAGE_PROHIBITED_CONTENT',
 ]);
+
+/**
+ * The model took too long: no words before the first-text deadline on every
+ * model tried, or the answer was still going at the overall deadline.
+ * `partial` is whatever text had already streamed, if any.
+ */
+export class AiTimeoutError extends Error {
+  readonly model: string;
+  readonly partial: string;
+  constructor(model: string, partial = '') {
+    super('The advisor took too long to answer');
+    this.name = 'AiTimeoutError';
+    this.model = model;
+    this.partial = partial;
+  }
+}
 
 /* -------------------------------- retrying -------------------------------- */
 

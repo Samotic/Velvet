@@ -118,6 +118,8 @@ export interface IUser {
   isPro: boolean;
   aiMessagesUsedToday: number;
   aiMessagesResetAt: Date;
+  /** The advisor conversation on screen; null = the original thread. */
+  aiConversationId: string | null;
   /** True once step 1 (name + handle) is done — that step is the only required one. */
   onboardingCompleted: boolean;
   /**
@@ -234,6 +236,7 @@ const userSchema = new Schema<IUser>(
     isPro: { type: Boolean, default: false },
     aiMessagesUsedToday: { type: Number, default: 0 },
     aiMessagesResetAt: { type: Date, default: () => new Date() },
+    aiConversationId: { type: String, default: null },
     onboardingCompleted: { type: Boolean, default: false },
     onboardingStep: { type: Number, default: 0, min: 0, max: 3 },
     avatarPublicId: { type: String, default: null },

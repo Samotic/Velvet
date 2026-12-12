@@ -94,6 +94,11 @@ export interface AdvisorMedia {
    * takes it.
    */
   kind: 'poster';
+  /** Shown on the advisor's pick card when known. */
+  year?: string | null;
+  runtimeMinutes?: number | null;
+  /** The advisor's sentence on why this pick fits. */
+  reason?: string;
   /**
    * Width ÷ height, so the client can reserve the box before the bytes land.
    *

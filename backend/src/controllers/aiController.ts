@@ -1,13 +1,16 @@
 import type { Request, Response } from 'express';
+import { Types } from 'mongoose';
 
 import { env } from '../config/env';
 import { AIChatMessage } from '../models/AIChatMessage';
 import { Rating } from '../models/Rating';
-import { User } from '../models/User';
+import { User, type ContentType } from '../models/User';
+import { WatchlistItem } from '../models/WatchlistItem';
 import {
   AiBlockedError,
   AiNotConfiguredError,
-  askAdvisor,
+  AiTimeoutError,
+  askAdvisorStream,
   capacityOutage,
   extractTitles,
   followUps,
@@ -27,6 +30,15 @@ import {
   userStats,
 } from '../services/stats';
 import { watchlistSignal } from '../services/watchlistSignals';
+import {
+  fallbackReply,
+  groundingPrompt,
+  matchCandidate,
+  parseRequest,
+  retrieve,
+  type Retrieval,
+  type Signals,
+} from '../services/advisorRetrieval';
 import { fail, ok } from '../utils/http';
 import { clean, str } from '../utils/validation';
 
@@ -240,27 +252,478 @@ function outageMessage(outage: Outage): string {
 
 /* --------------------------------- chat ---------------------------------- */
 
-/** POST /api/ai/chat */
+/**
+ * How a turn is answered, shared by the streaming route and the JSON route.
+ *
+ * The question and a `pending` answer are written before any model call, so a
+ * reload during the wait restores both, and a request that dies (a deploy, a
+ * crash) is found later and offered as a retry instead of vanishing. A retry
+ * carries the same `requestId` and reuses the stored question: one question,
+ * one row, however many attempts.
+ */
+
+/** A pending answer older than this belongs to a request that died. */
+const STALE_PENDING_MS = 2 * 60_000;
+const REQUEST_ID_RE = /^[\w-]{8,64}$/;
+
+type Emit = (event: string, data: unknown) => void;
+
+type ErrorInfo = { code: string; message: string; retryable: boolean };
+
+/** Sorts a failure into the category the client and the log use. */
+function categorise(err: unknown): ErrorInfo {
+  if (err instanceof AiTimeoutError) {
+    return { code: 'timeout', message: 'The advisor took too long to answer. Try again in a moment.', retryable: true };
+  }
+  if (err instanceof AiNotConfiguredError) return { code: 'unavailable', message: err.message, retryable: false };
+  const outage = capacityOutage(err);
+  if (outage) return { code: outage.kind, message: outageMessage(outage), retryable: outage.kind === 'busy' };
+  if (err instanceof AiBlockedError) return { code: 'blocked', message: err.message, retryable: false };
+  return { code: 'error', message: 'The advisor could not reply just now. Try again.', retryable: true };
+}
+
+/** The signals retrieval ranks and filters with — ids, not titles. */
+async function retrievalSignals(userId: string, profile: TasteProfile): Promise<Signals> {
+  const [rated, saved] = await Promise.all([
+    Rating.find({ userId }).select('contentId contentType').lean(),
+    WatchlistItem.find({ userId }).select('contentId contentType').lean(),
+  ]);
+  const mix = profile.typeMix ?? { movie: 0, series: 0, game: 0 };
+  const total = mix.movie + mix.series + mix.game;
+  const top = (Object.entries(mix) as [ContentType, number][]).sort((a, b) => b[1] - a[1])[0];
+  return {
+    rated: new Set(rated.map((r) => `${r.contentType}:${r.contentId}`)),
+    watchlist: new Set(saved.map((w) => `${w.contentType}:${w.contentId}`)),
+    genres: [...(profile.observedGenres ?? []).map((g) => g.genre), ...profile.favouriteGenres],
+    dominantType: total >= 5 && top && top[1] / total >= 0.6 ? top[0] : null,
+  };
+}
+
+/** The model's sentence about one pick, for its card. */
+function reasonFor(text: string, title: string): string {
+  const line = text.split('\n').find((l) => l.includes(`[[${title}`)) ?? '';
+  const plain = line
+    .replace(/\[\[([^\]|]+)(\|[^\]]*)?\]\]/g, '$1')
+    .replace(/[*_`]/g, '')
+    .replace(/^\s*(\d+[.)]|[-•])\s*/, '')
+    .trim();
+  const after = plain.includes(' — ') ? plain.slice(plain.indexOf(' — ') + 3) : plain.includes(': ') ? plain.slice(plain.indexOf(': ') + 2) : plain;
+  const sentence = after.split(/(?<=[.!?])\s/)[0] ?? after;
+  return sentence.length > 160 ? `${sentence.slice(0, 157)}…` : sentence;
+}
+
+/**
+ * Links and cards for a grounded answer.
+ *
+ * A marker naming a retrieved candidate links to that candidate's id. When
+ * there are candidates, nothing else is linked. When retrieval found none, a
+ * marker is looked up like before, and — when the user set a runtime limit —
+ * kept only if its runtime is known to satisfy it. Anything unverifiable loses
+ * its brackets and gets no card: the prose may mention it, the UI never links a
+ * guess.
+ */
+async function linkGrounded(text: string, retrieval: Retrieval | null): Promise<{ text: string; media: AdvisorMedia[] }> {
+  if (!retrieval) {
+    const plain = await linkTitles(text);
+    return { text: plain.text, media: plain.media.map((m) => ({ ...m, reason: reasonFor(text, m.title) })) };
+  }
+  const titles = extractTitles(text);
+  const limit = Math.max(MAX_ADVISOR_MEDIA, Math.min(5, retrieval.request.count));
+  let out = text;
+  const media: AdvisorMedia[] = [];
+  const seen = new Set<string>();
+
+  const resolved = await Promise.all(
+    titles.map(async (title) => {
+      const hit = matchCandidate(title, retrieval.candidates);
+      if (hit) return { title, id: hit.id, type: hit.type, name: hit.title, poster: hit.posterUrl, year: hit.year, runtime: hit.runtimeMinutes };
+      // With matches on the table, only they are verified for this request:
+      // a title the model brought from elsewhere was never checked against the
+      // genre, kind or year asked for, so it stays plain text.
+      if (retrieval.candidates.length) return { title, id: null };
+      try {
+        const hits = await tmdb.search(title, retrieval.request.types.length === 1 && retrieval.request.types[0] !== 'game' ? retrieval.request.types[0] : 'all');
+        const best = hits.find((h) => h.title.toLowerCase() === title.toLowerCase()) ?? null;
+        if (!best || best.type === 'game') return { title, id: null };
+        let runtime: number | null = null;
+        if (retrieval.request.maxRuntime !== null) {
+          const d = await tmdb.getDetail(best.id, best.type);
+          runtime = d?.runtimeMinutes ?? null;
+          if (runtime === null || runtime > retrieval.request.maxRuntime) return { title, id: null };
+        }
+        return { title, id: best.id, type: best.type, name: best.title, poster: best.posterUrl, year: best.year, runtime };
+      } catch {
+        return { title, id: null };
+      }
+    }),
+  );
+
+  for (const r of resolved) {
+    if (!r.id) {
+      out = out.split(`[[${r.title}]]`).join(r.title);
+      continue;
+    }
+    out = out.split(`[[${r.title}]]`).join(`[[${r.title}|${r.type}|${r.id}]]`);
+    const k = `${r.type}:${r.id}`;
+    if (media.length < limit && r.poster && !seen.has(k)) {
+      seen.add(k);
+      media.push({
+        contentId: r.id,
+        contentType: r.type!,
+        title: r.name!,
+        url: r.poster,
+        kind: 'poster',
+        aspect: POSTER_ASPECT,
+        year: r.year ?? null,
+        runtimeMinutes: r.runtime ?? null,
+        reason: reasonFor(text, r.title),
+      });
+    }
+  }
+  return { text: out, media };
+}
+
+/** Cards for a fallback reply: the verified candidates themselves. */
+function fallbackMedia(r: Retrieval): AdvisorMedia[] {
+  return r.candidates
+    .slice(0, r.request.count)
+    .filter((c) => c.posterUrl)
+    .map((c) => ({
+      contentId: c.id,
+      contentType: c.type,
+      title: c.title,
+      url: c.posterUrl!,
+      kind: 'poster' as const,
+      aspect: POSTER_ASPECT,
+      year: c.year,
+      runtimeMinutes: c.runtimeMinutes,
+      reason: c.genres.slice(0, 2).join(' · '),
+    }));
+}
+
+const short = (id: string) => id.slice(-8);
+
+/**
+ * Answers one stored question into its stored pending answer.
+ *
+ * Every outcome ends with the answer row updated — complete, complete from
+ * catalogue matches (`fallback`), or failed with a category — so nothing is
+ * left pending by a failure this code can see. Returns the final row.
+ */
+async function answerTurn(opts: {
+  userId: string;
+  profile: TasteProfile;
+  conversationId: string | null;
+  question: string;
+  answerId: string;
+  filmContext?: string;
+  timeZone?: string;
+  route: string;
+  emit?: Emit;
+}): Promise<{ row: Record<string, unknown>; error: ErrorInfo | null }> {
+  const t0 = Date.now();
+  const stage: Record<string, number | string> = {};
+  const request = parseRequest(opts.question);
+  // Asked from a title page: it is about that title, unless it plainly asks
+  // for other picks.
+  if (opts.filmContext && !request.likeTitle && !/\b(recommend|suggest|similar|alternatives?)\b/i.test(opts.question)) {
+    request.intent = 'chat';
+  }
+  stage.intent = request.intent;
+  let retrieval: Retrieval | null = null;
+  let streamed = '';
+
+  try {
+    /* History and retrieval are independent: run together. */
+    const [history, grounding] = await Promise.all([
+      AIChatMessage.find({
+        userId: opts.userId,
+        conversationId: opts.conversationId,
+        status: { $ne: 'failed' },
+        content: { $ne: '' },
+        _id: { $ne: opts.answerId },
+      })
+        .sort({ createdAt: -1 })
+        .limit(HISTORY_TURNS)
+        .select('role content')
+        .lean(),
+      request.intent === 'recommend'
+        ? (async () => {
+            const t = Date.now();
+            const signals = await retrievalSignals(opts.userId, opts.profile);
+            retrieval = await retrieve(request, signals);
+            stage.retrieve = Date.now() - t;
+            stage.cands = retrieval.candidates.length;
+            return groundingPrompt(retrieval);
+          })()
+        : Promise.resolve(undefined),
+    ]);
+    // The current question is the last user turn in history; the model gets it separately.
+    const prior = history.reverse().map((h) => ({ role: h.role, content: h.content }));
+    if (prior.length && prior[prior.length - 1].role === 'user' && prior[prior.length - 1].content === opts.question) prior.pop();
+
+    const tGen = Date.now();
+    const reply = await askAdvisorStream({
+      profile: opts.profile,
+      history: prior,
+      message: opts.question,
+      filmContext: opts.filmContext,
+      timeZone: opts.timeZone,
+      grounding,
+      onDelta: (d) => {
+        streamed += d;
+        opts.emit?.('delta', { text: d });
+      },
+      onModel: (m) => (stage.model = m),
+    });
+    stage.first = reply.firstTextMs ?? -1;
+    stage.gen = Date.now() - tGen;
+
+    const tLink = Date.now();
+    const { text, media } = await linkGrounded(reply.text, retrieval);
+    stage.link = Date.now() - tLink;
+
+    const row = await AIChatMessage.findByIdAndUpdate(
+      opts.answerId,
+      { $set: { content: text, media, suggestions: followUps(reply.text, opts.profile), status: 'complete', error: null, fallback: false } },
+      { new: true },
+    );
+    stage.total = Date.now() - t0;
+    console.log(`ai req=${short(opts.answerId)} route=${opts.route} ${fmt(stage)} outcome=ok`);
+    return { row: row!.toJSON(), error: null };
+  } catch (err) {
+    const info = categorise(err);
+    stage.total = Date.now() - t0;
+    console.warn(`ai req=${short(opts.answerId)} route=${opts.route} ${fmt(stage)} outcome=${info.code}`);
+    if (info.code === 'error') console.error('ai chat error:', err instanceof Error ? err.message : err);
+
+    // Verified catalogue matches are still a useful answer when the model is not.
+    const r = retrieval as Retrieval | null;
+    if (r && r.candidates.length && info.code !== 'blocked') {
+      const text = fallbackReply(r);
+      const linked = await linkGrounded(text, r);
+      const row = await AIChatMessage.findByIdAndUpdate(
+        opts.answerId,
+        {
+          $set: {
+            content: linked.text,
+            media: fallbackMedia(r),
+            suggestions: [],
+            status: 'complete',
+            fallback: true,
+            error: { code: info.code, message: info.message },
+          },
+        },
+        { new: true },
+      );
+      return { row: row!.toJSON(), error: info };
+    }
+    const row = await AIChatMessage.findByIdAndUpdate(
+      opts.answerId,
+      { $set: { status: 'failed', content: '', error: { code: info.code, message: info.message } } },
+      { new: true },
+    );
+    void streamed;
+    return { row: row ? row.toJSON() : { id: opts.answerId, status: 'failed' }, error: info };
+  }
+}
+
+const fmt = (s: Record<string, number | string>) =>
+  Object.entries(s)
+    .map(([k, v]) => (typeof v === 'number' && k !== 'cands' ? `${k}=${v}ms` : `${k}=${v}`))
+    .join(' ');
+
+/**
+ * Finds or creates the stored turns for one question.
+ *
+ * - New `requestId`: the question and a pending answer are written now.
+ * - Known, answer complete: returned as is (`state: 'done'`), no new charge.
+ * - Known, answer pending and fresh: `state: 'pending'` — someone is already
+ *   answering it (a double submit, or the same account on another device).
+ * - Known, answer failed or stale: reset to pending and answered again.
+ */
+const isDuplicateKey = (err: unknown) => (err as { code?: number } | null)?.code === 11000;
+
+async function prepareTurns(userId: string, conversationId: string | null, requestId: string, question: string) {
+  // A few passes, because a concurrent request with the same id can be
+  // part-way through writing. The unique index is what settles the race.
+  for (let pass = 0; pass < 4; pass += 1) {
+    const existing = await AIChatMessage.find({ userId, requestId }).sort({ createdAt: 1 });
+    const asked = existing.find((m) => m.role === 'user');
+    const answer = existing.find((m) => m.role === 'assistant');
+
+    if (asked && answer) {
+      if (answer.status === 'complete' && !answer.fallback) return { state: 'done' as const, asked, answer };
+      // Claimed in one write, so two retries racing cannot both run the model.
+      const claimed = await AIChatMessage.findOneAndUpdate(
+        {
+          _id: answer._id,
+          $or: [
+            { status: 'failed' },
+            { status: 'complete', fallback: true },
+            { status: 'pending', updatedAt: { $lt: new Date(Date.now() - STALE_PENDING_MS) } },
+          ],
+        },
+        { $set: { status: 'pending', error: null, content: '', fallback: false, media: [] } },
+        { new: true },
+      );
+      if (claimed) return { state: 'retry' as const, asked, answer: claimed };
+      const now = (await AIChatMessage.findById(answer._id)) ?? answer;
+      return { state: now.status === 'complete' && !now.fallback ? ('done' as const) : ('pending' as const), asked, answer: now };
+    }
+
+    // Half-written by another request: give it a moment, then fill the gap.
+    if ((asked || answer) && pass === 0) {
+      await new Promise((r) => setTimeout(r, 150));
+      continue;
+    }
+
+    try {
+      const now = Date.now();
+      const madeAsked =
+        asked ??
+        (await AIChatMessage.create({
+          userId, role: 'user', content: question, conversationId, requestId, status: 'complete', createdAt: new Date(now),
+        }));
+      const madeAnswer =
+        answer ??
+        (await AIChatMessage.create({
+          userId, role: 'assistant', content: '', conversationId, requestId, status: 'pending', createdAt: new Date(now + 1),
+        }));
+      return { state: 'new' as const, asked: madeAsked, answer: madeAnswer };
+    } catch (err) {
+      if (!isDuplicateKey(err)) throw err;
+      // Another request with this id wrote first: read what it wrote.
+    }
+  }
+  throw new Error('prepareTurns: the question could not be settled');
+}
+
+/**
+ * POST /api/ai/chat/stream — a typed question, answered as Server-Sent Events.
+ *
+ * Events: `accepted` (the stored question and the pending answer's id),
+ * `delta` (text as it arrives), `done` (the final answer, links and cards
+ * resolved), `pending` (already being answered elsewhere), `error`.
+ * Everything that can be refused before any work is a plain JSON error.
+ *
+ * The work does not stop if the browser goes away: the answer is still
+ * written, and the next history read shows it.
+ */
+/**
+ * A spoken question is paid for when it is transcribed, and the words are then
+ * sent as text under the same requestId. That send must not be charged again,
+ * so the paid id is remembered here for a while. In memory: after a restart
+ * the send is charged normally, which costs the user one message, never us.
+ */
+const PREPAID_MS = 10 * 60_000;
+const prepaid = new Map<string, number>();
+function markPrepaid(userId: string, requestId: string): void {
+  const now = Date.now();
+  for (const [k, until] of prepaid) if (until < now) prepaid.delete(k);
+  prepaid.set(`${userId}:${requestId}`, now + PREPAID_MS);
+}
+function takePrepaid(userId: string, requestId: string): boolean {
+  const key = `${userId}:${requestId}`;
+  const until = prepaid.get(key);
+  prepaid.delete(key);
+  return until !== undefined && until >= Date.now();
+}
+
+export async function chatStream(req: Request, res: Response): Promise<Response | void> {
+  const userId = req.user!.userId;
+  let consumed = false;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const question = clean(body.message, MAX_ADVISOR_MESSAGE);
+  if (!question) return fail(res, 'Ask me something first', 422);
+  const requestId = typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId) ? body.requestId : `srv-${new Types.ObjectId().toString()}`;
+
+  const tStart = Date.now();
+  try {
+    const [user, profile] = await Promise.all([User.findById(userId).select('aiConversationId').lean(), tasteProfile(userId)]);
+    if (!user || !profile) return fail(res, 'User not found', 404);
+    const conversationId = user.aiConversationId ?? null;
+
+    // A known request costs nothing to report on; only new work is charged.
+    const known = await AIChatMessage.findOne({ userId, requestId, role: 'assistant' }).select('status fallback updatedAt').lean();
+    const willWork = !known || known.status === 'failed' || known.fallback || (known.status === 'pending' && Date.now() - new Date(known.updatedAt).getTime() >= STALE_PENDING_MS);
+    let remaining: number | null = null;
+    if (willWork && !takePrepaid(userId, requestId)) {
+      const quota = await consumeQuota(userId);
+      if (!quota.allowed) {
+        return fail(res, `That's your ${env.aiFreeDailyMessages} advisor messages for today — the count resets tomorrow.`, 429);
+      }
+      consumed = true;
+      remaining = quota.remaining;
+    }
+
+    const turns = await prepareTurns(userId, conversationId, requestId, question);
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    let open = true;
+    res.on('close', () => (open = false));
+    const emit: Emit = (event, data) => {
+      if (open && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const beat = setInterval(() => open && !res.writableEnded && res.write(': ping\n\n'), 10_000);
+
+    emit('accepted', { requestId, userMessage: turns.asked.toJSON(), messageId: String(turns.answer._id), acceptedMs: Date.now() - tStart });
+
+    if (turns.state === 'done') {
+      if (consumed) await refundQuota(userId).catch(() => {});
+      emit('done', { message: turns.answer.toJSON(), remaining });
+    } else if (turns.state === 'pending') {
+      if (consumed) await refundQuota(userId).catch(() => {});
+      emit('pending', { message: turns.answer.toJSON() });
+    } else {
+      const context = body.context as Record<string, unknown> | undefined;
+      const { row, error } = await answerTurn({
+        userId,
+        profile,
+        conversationId,
+        question: turns.asked.content,
+        answerId: String(turns.answer._id),
+        filmContext: context?.contentTitle ? str(context.contentTitle) : undefined,
+        timeZone: str(body.timeZone),
+        route: 'stream',
+        emit,
+      });
+      if (error) {
+        if (consumed) await refundQuota(userId).catch(() => {});
+        consumed = false;
+        if ((row as { status?: string }).status === 'complete') emit('done', { message: row, remaining, fallback: true, error });
+        else emit('error', { ...error, message: error.message, messageId: String(turns.answer._id) });
+      } else {
+        emit('done', { message: row, remaining });
+      }
+    }
+    clearInterval(beat);
+    res.end();
+  } catch (err) {
+    if (consumed) await refundQuota(userId).catch(() => {});
+    console.error('ai stream error:', err instanceof Error ? err.message : err);
+    if (!res.headersSent) return fail(res, 'The advisor could not reply just now', 502);
+    res.write(`event: error\ndata: ${JSON.stringify({ code: 'error', message: 'The advisor could not reply just now. Try again.', retryable: true })}\n\n`);
+    res.end();
+  }
+}
+
+/**
+ * POST /api/ai/chat — the same pipeline answered as one JSON response.
+ *
+ * Kept for spoken questions (the transcript has to exist before anything can
+ * be stored) and for any client that does not read streams.
+ */
 export async function chat(req: Request, res: Response): Promise<Response> {
-  /**
-   * Whether this request has already taken a message from the allowance.
-   *
-   * Declared outside the `try` so the catch below can give it back. Every
-   * failure after this point — the transcription throwing, Gemini being down
-   * or refusing, a write failing — is one where the user was charged a message
-   * and received no answer, and the allowance is the one thing they cannot get
-   * back by retrying.
-   */
   let consumed = false;
   const userId = req.user!.userId;
 
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-
-    /**
-     * Everything that can be rejected without spending money is rejected here,
-     * before the allowance is touched. Shape only — no model call.
-     */
     const isAudio = body.kind === 'audio';
 
     if (isAudio) {
@@ -270,175 +733,112 @@ export async function chat(req: Request, res: Response): Promise<Response> {
       return fail(res, 'Ask me something first', 422);
     }
 
-    const profile = await tasteProfile(userId);
-    if (!profile) return fail(res, 'User not found', 404);
+    const [user, profile] = await Promise.all([User.findById(userId).select('aiConversationId').lean(), tasteProfile(userId)]);
+    if (!user || !profile) return fail(res, 'User not found', 404);
 
-    /**
-     * The allowance is taken **before** any model call, including the
-     * transcription.
-     *
-     * It used to be taken after, so that a recording with no speech in it cost
-     * the user nothing — which was true, and which also meant the quota
-     * bounded nothing at all for audio. Anyone past their daily limit could
-     * keep posting clips: each one paid for a full transcription and *then*
-     * got a 429. With open signup that is an unbounded bill.
-     *
-     * The nicety it was protecting is kept by refunding below instead. The
-     * ordering is the part that matters: a spend gate that runs after the
-     * spend is not a gate.
-     */
+    // Taken before any model call, transcription included — see refundQuota.
     const quota = await consumeQuota(userId);
     if (!quota.allowed) {
-      return fail(
-        res,
-        `That's your ${env.aiFreeDailyMessages} advisor messages for today — the count resets tomorrow.`,
-        429,
-      );
-      // Nothing was taken on this branch, so `consumed` stays false.
+      return fail(res, `That's your ${env.aiFreeDailyMessages} advisor messages for today — the count resets tomorrow.`, 429);
     }
-
-    // From here on the user has paid for this request. Any failure below owes
-    // them the message back — see the catch.
     consumed = true;
 
-    /**
-     * A spoken question becomes a written one here, and nothing downstream
-     * knows the difference: history, `[[Title]]` extraction, the follow-up
-     * chips and the stored turn all see ordinary text.
-     */
     let message: string;
-
     if (isAudio) {
       const normalised = stripMimeParams(body.media as string);
       const [header, data] = normalised.split(';base64,');
       const spoken = await transcribe({ data, mimeType: header.replace('data:', '') });
-
-      // Sanitised like any other user text: it is model output about to be
-      // stored and replayed, and the same rules apply to it as to typing.
       message = clean(spoken, MAX_ADVISOR_MESSAGE);
       if (!message) {
-        // Silence is not a question. The call is already paid for, but the
-        // user should not lose a message to it. The flag is cleared so the
-        // catch cannot refund the same message a second time.
         await refundQuota(userId);
         consumed = false;
         return fail(res, "I couldn't hear anything in that recording", 422);
+      }
+      // Transcribe only: the client shows the words for editing, then sends
+      // them as text. The charge stands — transcription is the expensive call,
+      // and refunding it would make it free and unbounded — and the send that
+      // follows under this requestId is not charged again.
+      if (body.transcribeOnly === true) {
+        const rid = typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId) ? body.requestId : null;
+        if (rid) markPrepaid(userId, rid);
+        return ok(res, { transcript: message, requestId: rid, remaining: quota.remaining });
       }
     } else {
       message = clean(body.message, MAX_ADVISOR_MESSAGE);
     }
 
-    // The detail screen's "Ask AI" passes the title in view.
+    const requestId = typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId) ? body.requestId : `srv-${new Types.ObjectId().toString()}`;
+    const turns = await prepareTurns(userId, user.aiConversationId ?? null, requestId, message);
+    if (turns.state === 'done' || turns.state === 'pending') {
+      await refundQuota(userId).catch(() => {});
+      consumed = false;
+      return ok(res, { message: turns.answer.toJSON(), userMessage: turns.asked.toJSON(), remaining: quota.remaining });
+    }
+
     const context = body.context as Record<string, unknown> | undefined;
-    const filmContext = context?.contentTitle ? str(context.contentTitle) : undefined;
-
-    const history = await AIChatMessage.find({ userId })
-      .sort({ createdAt: -1 })
-      .limit(HISTORY_TURNS)
-      .lean();
-
-    const reply = await askAdvisor({
+    const { row, error } = await answerTurn({
+      userId,
       profile,
-      history: history.reverse().map((h) => ({ role: h.role, content: h.content })),
-      message,
-      filmContext,
-      // Straight from the browser. "Tonight" has to mean the user's tonight,
-      // and the server's own clock is a deployment detail that would put them
-      // a day out for a good part of every evening.
+      conversationId: user.aiConversationId ?? null,
+      question: turns.asked.content,
+      answerId: String(turns.answer._id),
+      filmContext: context?.contentTitle ? str(context.contentTitle) : undefined,
       timeZone: str(body.timeZone),
+      route: isAudio ? 'voice' : 'json',
     });
-
-    const { text: linked, media } = await linkTitles(reply);
-    const suggestions = followUps(reply, profile);
-
-    // Persist both turns so the log survives a reload and the next request has
-    // context. The user turn is stored first so ordering is stable.
-    const asked = await AIChatMessage.create({
-      userId,
-      role: 'user',
-      content: message,
-      suggestions: [],
-    });
-    const saved = await AIChatMessage.create({
-      userId,
-      role: 'assistant',
-      content: linked,
-      media,
-      suggestions,
-    });
-
-    /**
-     * The user's turn is returned as well as the assistant's.
-     *
-     * A typed question is already on screen optimistically and the client
-     * ignores this. A spoken one is not: nobody knows what a clip says until
-     * it has been transcribed, so this is the only way the asker gets to see
-     * what was actually heard — which matters most when it was heard wrong.
-     */
-    return ok(res, {
-      message: saved.toJSON(),
-      userMessage: asked.toJSON(),
-      remaining: quota.remaining,
-    });
+    if (error) {
+      await refundQuota(userId).catch(() => {});
+      consumed = false;
+      if ((row as { status?: string }).status === 'complete') {
+        return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, fallback: true });
+      }
+      const status = error.code === 'blocked' ? 422 : error.code === 'timeout' ? 504 : error.code === 'error' ? 502 : 503;
+      return fail(res, error.code === 'blocked' ? `AI_BLOCKED: ${error.message}` : error.message, status);
+    }
+    return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining });
   } catch (err) {
-    /**
-     * Give the message back before answering.
-     *
-     * Every throw reachable from here happens **after** the allowance was
-     * taken and **before** a reply was stored: the transcription failing or
-     * timing out, Gemini being unreachable, a safety refusal, the title
-     * lookup or the write throwing. In each case the user was charged for an
-     * answer they never received, and unlike the request itself the allowance
-     * is not something they can get back by trying again.
-     *
-     * Awaited rather than fired off, so the count is correct by the time the
-     * client reads `remaining` on its next call. It is one indexed update, and
-     * this path is already the slow one.
-     */
     if (consumed) await refundQuota(userId).catch(() => {});
-
-    if (err instanceof AiNotConfiguredError) return fail(res, err.message, 503);
-
-    /**
-     * The provider could not serve the request at all — its quota is spent or
-     * it is overloaded. Neither is a fault of this request, and both used to
-     * reach the user as "The advisor could not reply just now", which reads as
-     * a bug and invites a retry that cannot work: a free-tier per-day quota
-     * answers with a window measured in hours.
-     *
-     * 503, like the not-configured case: the server cannot serve this, and the
-     * client shows whichever sentence is true rather than guessing from the
-     * status.
-     */
-    const outage = capacityOutage(err);
-    if (outage) {
-      console.warn(`ai chat unavailable (${outage.kind}, retryAfter=${outage.retryAfterMs ?? '?'}ms)`);
-      return fail(res, outageMessage(outage), 503);
-    }
-
-    // A refusal is an outcome, not a fault. Gemini's filters can fire on the
-    // ordinary subject matter of a film app, and the user is owed a sentence
-    // that says what happened rather than a generic failure.
-    if (err instanceof AiBlockedError) {
-      console.warn(`ai chat blocked (${err.reason})`);
-      return fail(res, `AI_BLOCKED: ${err.message}`, 422);
-    }
-
-    console.error('ai chat error:', err);
-    return fail(res, 'The advisor could not reply just now', 502);
+    const info = categorise(err);
+    console.warn(`ai route=json outcome=${info.code}`);
+    if (info.code === 'error') console.error('ai chat error:', err instanceof Error ? err.message : err);
+    const status = info.code === 'blocked' ? 422 : info.code === 'timeout' ? 504 : info.code === 'error' ? 502 : 503;
+    return fail(res, info.code === 'blocked' ? `AI_BLOCKED: ${info.message}` : info.message, status);
   }
 }
 
-/** GET /api/ai/history */
+/**
+ * GET /api/ai/history — the current conversation.
+ *
+ * An answer still `pending` long after its request could have finished
+ * belongs to a request that died; it is marked failed here, with a retry, so
+ * the thread never shows a spinner that will not end.
+ */
 export async function history(req: Request, res: Response): Promise<Response> {
   try {
-    const rows = await AIChatMessage.find({ userId: req.user!.userId })
-      .sort({ createdAt: 1 })
-      .limit(200);
-    return ok(res, { messages: rows.map((r) => r.toJSON()) });
+    const userId = req.user!.userId;
+    const user = await User.findById(userId).select('aiConversationId').lean();
+    const conversationId = user?.aiConversationId ?? null;
+    await AIChatMessage.updateMany(
+      { userId, conversationId, status: 'pending', updatedAt: { $lt: new Date(Date.now() - STALE_PENDING_MS) } },
+      { $set: { status: 'failed', error: { code: 'interrupted', message: 'This answer was interrupted. Retry to ask again.' } } },
+    );
+    const rows = await AIChatMessage.find({ userId, conversationId }).sort({ createdAt: -1 }).limit(200);
+    return ok(res, { conversationId, messages: rows.reverse().map((r) => r.toJSON()) });
   } catch (err) {
     console.error('ai history error:', err);
     return fail(res, 'Could not load your chat history', 500);
+  }
+}
+
+/** POST /api/ai/conversations — starts a new, empty conversation. */
+export async function newConversation(req: Request, res: Response): Promise<Response> {
+  try {
+    const conversationId = new Types.ObjectId().toString();
+    await User.updateOne({ _id: req.user!.userId }, { $set: { aiConversationId: conversationId } });
+    return ok(res, { conversationId, messages: [] }, 201);
+  } catch (err) {
+    console.error('ai new conversation error:', err);
+    return fail(res, 'Could not start a new conversation', 500);
   }
 }
 

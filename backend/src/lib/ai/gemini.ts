@@ -15,6 +15,7 @@ import {
   AIError,
   AiBlockedError,
   AiNotConfiguredError,
+  AiTimeoutError,
   BLOCKING_FINISH_REASONS,
   capacityOutage,
   logCall,
@@ -82,6 +83,32 @@ const MAX_OUTPUT_TOKENS = 2048;
  * path that may not be exercised often.
  */
 const THINKING_LEVEL = ThinkingLevel.LOW;
+
+/**
+ * MINIMAL where the model accepts it, LOW where it does not.
+ *
+ * Measured on this key, the same question: gemini-3.6-flash at MINIMAL gave
+ * its first words in ~1s, while LOW spent ~700 thinking tokens first. Some
+ * newer models reject MINIMAL outright (400 "Thinking level MINIMAL is not
+ * supported"), so the first refusal is remembered per model and that model
+ * gets LOW from then on, instead of a fixed LOW for every model.
+ */
+const noMinimal = new Set<string>();
+const thinkingFor = (model: string) => (noMinimal.has(model) ? THINKING_LEVEL : ThinkingLevel.MINIMAL);
+const rejectsMinimal = (err: unknown) =>
+  /thinking level minimal is not supported/i.test(err instanceof Error ? err.message : String(err));
+
+/** Runs `call`, and once more at LOW if the model refuses MINIMAL. */
+async function withThinking<T>(model: string, call: (level: ThinkingLevel) => Promise<T>): Promise<T> {
+  try {
+    return await call(thinkingFor(model));
+  } catch (err) {
+    if (!rejectsMinimal(err) || noMinimal.has(model)) throw err;
+    noMinimal.add(model);
+    console.warn(`ai gemini: ${model} refuses MINIMAL thinking; using LOW for it`);
+    return call(THINKING_LEVEL);
+  }
+}
 
 /* ----------------------------- model selection ---------------------------- */
 
@@ -182,7 +209,7 @@ const toContents = (messages: ChatMessage[]): Content[] =>
  * Prepending it as a message is the usual bad port and it measurably weakens
  * instruction-following.
  */
-function buildConfig(opts: ChatOptions) {
+function buildConfig(opts: ChatOptions, level: ThinkingLevel = THINKING_LEVEL) {
   return {
     safetySettings: SAFETY_SETTINGS,
     maxOutputTokens: opts.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
@@ -208,8 +235,11 @@ function buildConfig(opts: ChatOptions) {
  * serialised message, so it is read off the text rather than depending on the
  * SDK's error shape staying stable.
  */
-function retryDelayMs(message: string): number | undefined {
-  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(message);
+export function retryDelayMs(message: string): number | undefined {
+  // The streaming call nests Google's JSON inside a string, so its quotes
+  // arrive escaped (\"retryDelay\": \"28852s\"). Missing that read a spent
+  // daily quota as a brief overload and told users to "try again in a moment".
+  const m = /\\*"retryDelay\\*"\s*:\s*\\*"(\d+(?:\.\d+)?)s\\*"/.exec(message);
   return m ? Math.ceil(Number(m[1]) * 1000) : undefined;
 }
 
@@ -265,11 +295,13 @@ export const geminiProvider: AIProvider = {
     const startedAt = Date.now();
 
     const { value: response, model } = await withModelFallback('gemini.chat', (m) =>
-      ai.models.generateContent({
-        model: m,
-        contents: toContents(messages),
-        config: buildConfig(opts),
-      }),
+      withThinking(m, (level) =>
+        ai.models.generateContent({
+          model: m,
+          contents: toContents(messages),
+          config: buildConfig(opts, level),
+        }),
+      ),
     );
 
     const { text, finishReason } = extractText(response);
@@ -300,12 +332,10 @@ export const geminiProvider: AIProvider = {
    * should return a sentence is how a stuck model becomes a bill.
    */
   async transcribe(audio: AudioInput): Promise<string> {
-    const ai = getClient();
-    const startedAt = Date.now();
-
-    const { value: response, model } = await withModelFallback('gemini.transcribe', (m) =>
-      ai.models.generateContent({
-        model: m,
+    // Hedged like a chat answer: a three-second clip once took 30s here when
+    // the model stalled, with nothing to cut it short.
+    try {
+      const result = await hedged({
         contents: [
           {
             role: 'user',
@@ -320,20 +350,19 @@ export const geminiProvider: AIProvider = {
             ],
           },
         ],
-        config: {
+        config: (level) => ({
           safetySettings: SAFETY_SETTINGS,
-          thinkingConfig: { thinkingLevel: THINKING_LEVEL },
+          thinkingConfig: { thinkingLevel: level },
           maxOutputTokens: 600,
           temperature: 0,
-        },
-      }),
-    );
-
-    const { text, finishReason } = extractText(response);
-
-    logCall('gemini', { ...usage(response), model, finishReason }, startedAt);
-
-    return text.trim();
+        }),
+      }, {});
+      return result.text.trim();
+    } catch (err) {
+      // No speech is an answer, not a failure: the caller says so and refunds.
+      if (err instanceof AIError && err.message.startsWith('Empty stream')) return '';
+      throw err;
+    }
   },
 
   /**
@@ -345,6 +374,8 @@ export const geminiProvider: AIProvider = {
    * if the advisor UI ever wants incremental output. It is deliberately not
    * wired into a route.
    */
+  chatStream: streamWithDeadlines,
+
   async *stream(messages: ChatMessage[], opts: ChatOptions = {}): AsyncIterable<string> {
     const ai = getClient();
     const startedAt = Date.now();
@@ -353,7 +384,7 @@ export const geminiProvider: AIProvider = {
       ai.models.generateContentStream({
         model: m,
         contents: toContents(messages),
-        config: buildConfig(opts),
+        config: buildConfig(opts, thinkingFor(m)),
       }),
     );
 
@@ -382,3 +413,264 @@ export const geminiProvider: AIProvider = {
     }
   },
 };
+
+/* ------------------------- streaming with deadlines ------------------------ */
+
+/**
+ * How long the first model may go without starting its answer before a
+ * second model is asked as well. A healthy flash model starts in 1–4s; the
+ * pinned gemini-3.7-flash took 9–60s on this key, which is what made the
+ * advisor look like it never answered. The first is not cancelled: whichever starts
+ * first wins, so a slow-but-working answer is never thrown away.
+ */
+export const HEDGE_AFTER_MS = 6_000;
+/**
+ * A model that won but needed the hedge to get there is tried second next
+ * time. Not lower: a merely sluggish start from the fast model must not hand
+ * the next question to a model that is slower still.
+ */
+export const SLOW_START_MS = HEDGE_AFTER_MS;
+/** The whole answer, all models included. Past this the user gets Retry. */
+export const TOTAL_MS = 40_000;
+/** One pause and one more round when every model reports it is overloaded. */
+const BUSY_RETRY_MS = 1_500;
+const MAX_BUSY_WAIT_MS = 5_000;
+/** How long a slow model stays at the back of the line. */
+const SLOW_COOLDOWN_MS = 30 * 60_000;
+const slowUntil = new Map<string, number>();
+
+function streamOrder(): string[] {
+  const now = Date.now();
+  const order = modelOrder();
+  // Slow models go last, not away: if everything is slow, slow beats nothing.
+  return [...order.filter((m) => (slowUntil.get(m) ?? 0) <= now), ...order.filter((m) => (slowUntil.get(m) ?? 0) > now)];
+}
+
+/** One model's streamed answer, held back until it is chosen. */
+interface Attempt {
+  model: string;
+  startedAt: number;
+  firstAt: () => number | null;
+  /** Resolves at the first words; rejects if the attempt ends without any. */
+  first: Promise<void>;
+  done: Promise<ChatResult>;
+  /** Makes this the answer the user sees: buffered text first, then live. */
+  take: (onDelta?: (text: string) => void) => void;
+  abort: () => void;
+}
+
+/** What is sent: the turns, and the config for a given thinking level. */
+interface HedgedRequest {
+  contents: Content[];
+  config: (level: ThinkingLevel) => Record<string, unknown>;
+}
+
+function startAttempt(ai: GoogleGenAI, model: string, request: HedgedRequest): Attempt {
+  const controller = new AbortController();
+  const buffer: string[] = [];
+  let sink: ((text: string) => void) | null = null;
+  let firstAt: number | null = null;
+  let resolveFirst!: () => void;
+  let rejectFirst!: (err: unknown) => void;
+  const first = new Promise<void>((resolve, reject) => {
+    resolveFirst = resolve;
+    rejectFirst = reject;
+  });
+  first.catch(() => {});
+
+  const run = async (): Promise<ChatResult> => {
+    let level = thinkingFor(model);
+    for (let pass = 0; ; pass += 1) {
+      let text = '';
+      let last: GenerateContentResponse | null = null;
+      try {
+        const iterable = await ai.models.generateContentStream({
+          model,
+          contents: request.contents,
+          config: { ...request.config(level), abortSignal: controller.signal },
+        });
+        for await (const chunk of iterable) {
+          last = chunk;
+          const piece = chunk.text;
+          if (!piece) continue;
+          if (firstAt === null) {
+            firstAt = Date.now();
+            resolveFirst();
+          }
+          text += piece;
+          if (sink) sink(piece);
+          else buffer.push(piece);
+        }
+        const finishReason = String(last?.candidates?.[0]?.finishReason ?? 'UNKNOWN');
+        if (last?.promptFeedback?.blockReason) throw new AiBlockedError(`prompt:${String(last.promptFeedback.blockReason)}`);
+        if (!text.trim()) {
+          if (BLOCKING_FINISH_REASONS.has(finishReason)) throw new AiBlockedError(finishReason);
+          throw new AIError(`Empty stream from Gemini (finishReason: ${finishReason})`);
+        }
+        return { text: text.trim(), ...usage(last!), model, finishReason };
+      } catch (err) {
+        if (err instanceof AiBlockedError) throw err;
+        if (controller.signal.aborted) throw new AiTimeoutError(model, text);
+        // A model that refuses MINIMAL thinking is asked once more at LOW.
+        if (pass === 0 && firstAt === null && rejectsMinimal(err) && level !== THINKING_LEVEL) {
+          noMinimal.add(model);
+          level = THINKING_LEVEL;
+          continue;
+        }
+        throw toAIError(err);
+      }
+    }
+  };
+
+  const done = run();
+  done.then(
+    () => {},
+    (err) => rejectFirst(err),
+  );
+
+  return {
+    model,
+    startedAt: Date.now(),
+    firstAt: () => firstAt,
+    first,
+    done,
+    take(onDelta) {
+      sink = onDelta ?? (() => {});
+      for (const piece of buffer.splice(0)) sink(piece);
+    },
+    abort: () => controller.abort(),
+  };
+}
+
+/**
+ * Streams one answer, calling `onDelta` with each piece of text.
+ *
+ * Hedged: if the first model has not started within HEDGE_AFTER_MS, the next
+ * one is asked too, and whichever starts first is kept while the other is
+ * cancelled. A model that reports it cannot serve (quota, overload) hands over
+ * at once. Bounded: at most two calls in flight, one attempt per configured
+ * model, all inside TOTAL_MS. Once words have reached the user nothing
+ * switches, so a deadline after that point is a timeout carrying partial text.
+ */
+function streamWithDeadlines(
+  messages: ChatMessage[],
+  opts: ChatOptions & { onDelta?: (text: string) => void; onModel?: (model: string) => void },
+): Promise<ChatResult & { firstTextMs: number | null }> {
+  return hedged({ contents: toContents(messages), config: (level) => buildConfig(opts, level) }, opts);
+}
+
+async function hedged(
+  request: HedgedRequest,
+  opts: { onDelta?: (text: string) => void; onModel?: (model: string) => void },
+): Promise<ChatResult & { firstTextMs: number | null }> {
+  const ai = getClient();
+  const startedAt = Date.now();
+  const deadline = startedAt + TOTAL_MS;
+  const order = streamOrder();
+  const queue = [...order];
+  const live: Attempt[] = [];
+  let lastError: unknown = null;
+  let winner: Attempt | null = null;
+  let hedgeAt = Infinity;
+  /** Models that said "busy" (not "out of quota"), and how long they asked for. */
+  const busy: { model: string; waitMs?: number }[] = [];
+  let busyRound = false;
+
+  const launch = (): boolean => {
+    const model = queue.shift();
+    if (!model) return false;
+    opts.onModel?.(model);
+    live.push(startAttempt(ai, model, request));
+    hedgeAt = Date.now() + HEDGE_AFTER_MS;
+    return true;
+  };
+  const stopAll = () => live.splice(0).forEach((a) => a.abort());
+
+  launch();
+  while (!winner) {
+    if (live.length === 0 && !launch()) {
+      // Everything said "busy": one more round after a short pause, inside
+      // the deadline. Overload usually clears in seconds; quota never does.
+      if (busyRound || busy.length === 0) break;
+      const waitMs = Math.min(Math.max(...busy.map((b) => b.waitMs ?? BUSY_RETRY_MS)), MAX_BUSY_WAIT_MS);
+      if (Date.now() + waitMs + HEDGE_AFTER_MS >= deadline) break;
+      busyRound = true;
+      console.warn(`ai gemini: every model busy; one more try in ${waitMs}ms`);
+      await new Promise((r) => setTimeout(r, waitMs));
+      queue.push(...busy.splice(0).map((b) => b.model));
+      continue;
+    }
+    const now = Date.now();
+    if (now >= deadline) break;
+    const canHedge = queue.length > 0 && live.length < 2;
+    const wait = Math.max(0, Math.min(deadline, canHedge ? hedgeAt : deadline) - now);
+
+    type Outcome = { kind: 'first'; a: Attempt } | { kind: 'fail'; a: Attempt; err: unknown } | { kind: 'timer' };
+    const outcome = await new Promise<Outcome>((resolve) => {
+      const timer = setTimeout(() => resolve({ kind: 'timer' }), wait);
+      for (const a of live) {
+        a.first.then(
+          () => (clearTimeout(timer), resolve({ kind: 'first', a })),
+          (err) => (clearTimeout(timer), resolve({ kind: 'fail', a, err })),
+        );
+      }
+    });
+
+    if (outcome.kind === 'first') {
+      winner = outcome.a;
+      break;
+    }
+    if (outcome.kind === 'fail') {
+      live.splice(live.indexOf(outcome.a), 1);
+      const err = outcome.err;
+      // A refusal, or a model that finished with nothing to say (a silent
+      // clip), is a final answer: waiting on the other model changes nothing.
+      if (err instanceof AiBlockedError || (err instanceof AIError && err.message.startsWith('Empty stream'))) {
+        stopAll();
+        throw err;
+      }
+      lastError = err;
+      const outage = capacityOutage(err);
+      if (outage) noteOutage(outcome.a.model, outage.retryAfterMs, outage.kind);
+      if (outage?.kind === 'busy') busy.push({ model: outcome.a.model, waitMs: outage.retryAfterMs });
+      else if (live.length === 0) throw err; // a real error, nothing else running
+      continue;
+    }
+    // Timer: the deadline, or time to ask a second model alongside.
+    if (Date.now() >= deadline) break;
+    if (canHedge) {
+      const slow = live[0];
+      slowUntil.set(slow.model, Date.now() + SLOW_COOLDOWN_MS);
+      console.warn(`ai gemini: ${slow.model} has not started after ${HEDGE_AFTER_MS}ms; asking ${queue[0]} as well`);
+      launch();
+    }
+  }
+
+  if (!winner) {
+    stopAll();
+    throw lastError ?? new AiTimeoutError(order[0] ?? 'unknown');
+  }
+
+  for (const a of live) if (a !== winner) a.abort();
+  opts.onModel?.(winner.model);
+  const startMs = (winner.firstAt() ?? Date.now()) - winner.startedAt;
+  if (startMs > SLOW_START_MS && order.length > 1) {
+    slowUntil.set(winner.model, Date.now() + SLOW_COOLDOWN_MS);
+    console.warn(`ai gemini: ${winner.model} took ${startMs}ms to start; trying others first for ${SLOW_COOLDOWN_MS / 60_000} min`);
+  } else {
+    slowUntil.delete(winner.model);
+  }
+
+  winner.take(opts.onDelta);
+  const chosen = winner;
+  const totalTimer = setTimeout(() => chosen.abort(), Math.max(0, deadline - Date.now()));
+  try {
+    const result = await chosen.done;
+    const firstTextMs = (chosen.firstAt() ?? Date.now()) - startedAt;
+    const out = { ...result, firstTextMs };
+    logCall('gemini', out, startedAt);
+    return out;
+  } finally {
+    clearTimeout(totalTimer);
+  }
+}
