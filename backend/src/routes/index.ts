@@ -142,6 +142,8 @@ router.delete('/watchlist/:id', requireAuth, watchlist.remove);
 // The limiter runs first: a refused request must not reach the model, and
 // must not cost a database read to find that out.
 router.post('/ai/chat', aiLimiter, requireAuth, requireVerified, ai.chat);
+router.post('/ai/chat/stream', aiLimiter, requireAuth, requireVerified, ai.chatStream);
+router.post('/ai/conversations', requireAuth, requireVerified, ai.newConversation);
 router.get('/ai/history', requireAuth, requireVerified, ai.history);
 router.get('/ai/picks', requireAuth, ai.picks);
 

@@ -945,8 +945,49 @@ resolves to Gemini rather than silently falling back to the retired provider.
   lives in Mongo (`AIChatMessage`, ten turns replayed by the controller), so
   server-side state via `previous_interaction_id` would put history in two
   places.
-- **Nothing streams.** `POST /api/ai/chat` is one request/response.
-  `AIProvider.stream()` is implemented for both providers but no route uses it.
+- **Typed questions stream; spoken ones and the title-page opinion do not.**
+  `POST /api/ai/chat/stream` answers Server-Sent Events over a POST (`accepted`,
+  `delta`, `done`, `pending`, `error`), so the user's turn is on screen at once
+  and words appear as they are written. `POST /api/ai/chat` is the same
+  pipeline as one JSON response. The client reads the body by hand — an
+  `EventSource` is GET-only.
+- **The root cause of "it never answers" was the pinned model, not Velvet.**
+  Traced on production in December 2026: one question took 73s, of which
+  Gemini was ~72s. `gemini-3.7-flash` rejects `MINIMAL` thinking, runs at
+  `LOW`, and took 9–60s to its first word; `gemini-3.6-flash` at `MINIMAL`
+  starts in ~1s. Railway should run `GEMINI_MODEL=gemini-3.6-flash`. The code
+  no longer depends on that being right:
+- **Every Gemini answer is a hedged request** (`hedged()` in `gemini.ts`, used
+  by the stream, the JSON route and transcription). If the first model has not
+  started within `HEDGE_AFTER_MS` (6s) the next is asked *as well*, without
+  cancelling the first; whichever starts first is kept and the other aborted.
+  At most two calls in flight, one attempt per model, one extra round when
+  every model says "busy" (never for quota), all inside `TOTAL_MS` (40s). A
+  model that needed the hedge goes to the back of the line for 30 min — only
+  one that needed it: demoting the fast model for a merely sluggish start hands
+  the next question to a slower one. An empty answer (a silent clip) and a
+  refusal are final; nothing waits on the other model after them.
+- **A question is a `requestId`, stored before it is answered.** The client
+  makes the id; the server writes the question and a `pending` answer at once,
+  so a reload, a second device or a dropped connection finds the turn and the
+  client polls until it lands. Retry sends the **same** id and reuses the
+  stored question — one question, never two — and a double submit finds the
+  turn already pending. An answer still pending after `STALE_PENDING_MS` (2
+  min) is marked `interrupted` with Retry. "New conversation" moves the user to
+  a fresh `aiConversationId`; older turns stay stored. Turns written before
+  this have no conversation id and read as the current one.
+- **Recommendations are grounded in the catalogue first**
+  (`services/advisorRetrieval.ts`). A recommendation question is parsed for
+  kind, genre, year and runtime limits; TMDB discover / IGDB lists and "like X"
+  lookups run in parallel; rated titles are excluded and the user's genres and
+  watchlist weigh the ranking; runtime is checked against real detail data and
+  an unknown runtime is excluded under a stated limit. Gemini gets at most 8
+  candidates and must pick from them, and **only candidates become cards or
+  links** — a title it names from outside the list stays plain text. Greetings,
+  follow-ups about what is on screen, verdicts on one title and anything asked
+  from a title page skip retrieval. If Gemini fails after retrieval, the
+  verified candidates are stored as a labelled fallback with Retry. No vector
+  index: nothing measured asks for one yet.
 - **There is no JSON parsed out of prose.** `extractTitles` reads `[[Title]]`
   markers from prose the chat renders inline; it is not fence-stripping and must
   not be "upgraded" to `responseSchema`, which would change the reply into a
@@ -976,6 +1017,14 @@ resolves to Gemini rather than silently falling back to the retired provider.
   turn all see an ordinary text turn. `transcribe` is optional on `AIProvider` —
   Anthropic has no audio input and omits it, and `supportsVoice` is what lets
   the UI hide the microphone instead of offering a button that can only fail.
+  The Advisor screen sends `transcribeOnly: true` and puts the words in the
+  field to be corrected before sending.
+- **Transcribing is what a voice question pays for, once.** `transcribeOnly`
+  keeps its charge — refunding it made transcription free and unbounded — and
+  marks that `requestId` prepaid for 10 minutes, so sending the corrected words
+  under it is not charged again. The mark is in memory: after a restart the
+  send is charged normally, which can cost the user a message, never the
+  operator an uncounted call.
 - **The allowance is taken before any model call, and refunded on failure.**
   It used to be taken *after* transcription, so a clip with no speech cost the
   user nothing — true, and it also meant the quota bounded nothing at all for
