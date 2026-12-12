@@ -1,6 +1,11 @@
 import { Schema, Types, model, type Model, type FilterQuery } from 'mongoose';
 
 import { MAX_MESSAGE_LENGTH } from '../config/messaging';
+import {
+  MESSAGE_CLIENT_ID_INDEX_FILTER,
+  MESSAGE_CLIENT_ID_INDEX_KEYS,
+  MESSAGE_CLIENT_ID_INDEX_NAME,
+} from './messageClientIdIndex';
 
 /**
  * The three things a message can be.
@@ -63,6 +68,12 @@ export interface IMessage {
    *  right box before the image loads and the log does not jump. */
   mediaWidth: number | null;
   mediaHeight: number | null;
+  /**
+   * The sender's own id for this send, so a retry of a request whose response
+   * was lost finds the message it already made instead of making a second.
+   * Optional: older clients send none and are not deduplicated.
+   */
+  clientId: string | null;
   read: boolean;
   /** When the body was last edited. Null means never edited. */
   editedAt: Date | null;
@@ -135,6 +146,7 @@ const messageSchema = new Schema<IMessage>(
     mediaDuration: { type: Number, default: null, min: 0 },
     mediaWidth: { type: Number, default: null, min: 0 },
     mediaHeight: { type: Number, default: null, min: 0 },
+    clientId: { type: String, default: null },
     read: { type: Boolean, default: false },
     editedAt: { type: Date, default: null },
     editHistory: { type: [editSchema], default: () => [] },
@@ -181,6 +193,17 @@ messageSchema.index({ conversationId: 1, createdAt: 1 });
 messageSchema.index({ receiverId: 1, read: 1 });
 /** Multikey, for the `$ne` every read path applies to hide per-user deletes. */
 messageSchema.index({ deletedFor: 1 });
+/**
+ * One message per (sender, clientId). Partial, so the many messages with no
+ * clientId never collide. It is the race guard: two copies of one send that
+ * both miss the lookup cannot both be stored. `autoIndex` is off in
+ * production, so `scripts/migrate-message-client-id-index.ts --apply` creates it.
+ */
+messageSchema.index(MESSAGE_CLIENT_ID_INDEX_KEYS, {
+  name: MESSAGE_CLIENT_ID_INDEX_NAME,
+  unique: true,
+  partialFilterExpression: MESSAGE_CLIENT_ID_INDEX_FILTER,
+});
 
 export interface MessageModel extends Model<IMessage> {
   /**
