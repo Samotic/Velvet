@@ -4,7 +4,7 @@ import { api, API_BASE, ApiError, getToken } from './api';
 import type { AiChatResponse, AiMessage } from './contentTypes';
 // The same encoder direct messages use. A voice note is a voice note; having
 // two ways to turn a Blob into a data URL is how the two paths drift.
-import { toDataUrl } from './messages';
+import { audioDataUrl } from './messages';
 
 /**
  * The AI advisor's client.
@@ -121,7 +121,7 @@ export async function transcribeAiVoice(
   requestId: string,
 ): Promise<{ transcript: string; remaining: number | null }> {
   if (clip.size > MAX_AI_VOICE_BYTES) throw new Error('That recording is too long');
-  const media = await toDataUrl(clip);
+  const media = await audioDataUrl(clip);
   return api.post<{ transcript: string; remaining: number | null }>('/api/ai/chat', {
     kind: 'audio',
     media,
@@ -197,7 +197,7 @@ export const MAX_AI_VOICE_BYTES = 3 * 1024 * 1024;
 export async function sendAiVoiceNote(clip: Blob): Promise<AiChatResponse> {
   if (clip.size > MAX_AI_VOICE_BYTES) throw new Error('That recording is too long');
 
-  const media = await toDataUrl(clip);
+  const media = await audioDataUrl(clip);
   return api.post<AiChatResponse>('/api/ai/chat', {
     kind: 'audio',
     media,

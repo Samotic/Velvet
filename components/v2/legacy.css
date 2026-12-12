@@ -530,6 +530,13 @@ body:has(.v2-theme) .toast i {
   padding: 4px 6px;
   color: var(--chat-text);
 }
+/* The player is 280px wide in a bubble; in the preview row it must shrink, or
+   on a phone its time label slides under the Send button and swallows the tap. */
+.v2-theme .clip-body .voice-note {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
 .v2-theme .clip-note {
   margin: 0;
   font-size: 13px;
