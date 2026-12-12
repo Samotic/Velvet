@@ -1,6 +1,6 @@
 'use client';
 
-import { api } from './api';
+import { api, API_BASE, ApiError, getToken } from './api';
 import type { AiChatResponse, AiMessage } from './contentTypes';
 // The same encoder direct messages use. A voice note is a voice note; having
 // two ways to turn a Blob into a data URL is how the two paths drift.
@@ -26,6 +26,119 @@ export const SUGGESTED_QUESTIONS = [
 
 export function getAiHistory(signal?: AbortSignal): Promise<AiMessage[]> {
   return api.get<{ messages: AiMessage[] }>('/api/ai/history', { signal }).then((r) => r.messages);
+}
+
+/** Starts an empty conversation. The previous one stays stored on the server. */
+export function startNewConversation(): Promise<{ conversationId: string }> {
+  return api.post<{ conversationId: string }>('/api/ai/conversations');
+}
+
+/** One key per question. A retry sends the same key and reuses the stored turn. */
+export function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export interface StreamHandlers {
+  /** The server stored the question; `messageId` is the pending answer's id. */
+  onAccepted?: (e: { requestId: string; userMessage: AiMessage; messageId: string }) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (e: { message: AiMessage; remaining: number | null; fallback?: boolean }) => void;
+  /** Already being answered (another tab, or a double submit). */
+  onPending?: (e: { message: AiMessage }) => void;
+  onError?: (e: { code: string; message: string; retryable: boolean; messageId?: string }) => void;
+}
+
+/**
+ * Asks one typed question and reads the answer as it is written.
+ *
+ * The server answers Server-Sent Events over a POST, so this reads the
+ * response body by hand rather than through EventSource (which is GET-only).
+ * A refusal before any work starts — the daily cap, a bad request — arrives as
+ * an ordinary JSON error and is thrown as an ApiError. If the connection drops
+ * after `accepted`, the server keeps going; the caller reloads the thread.
+ */
+export async function streamAiMessage(
+  message: string,
+  requestId: string,
+  handlers: StreamHandlers,
+  opts: { context?: { contentId: string; contentType: string; contentTitle: string }; signal?: AbortSignal } = {},
+): Promise<void> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/api/ai/chat/stream`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ message, requestId, context: opts.context, timeZone: timeZone() }),
+    signal: opts.signal,
+  }).catch(() => {
+    throw new ApiError('Cannot reach Velvet right now. Check your connection and try again.', 0);
+  });
+
+  if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(body?.error ?? 'The advisor could not reply just now.', res.status);
+  }
+
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut: number;
+    while ((cut = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let event = 'message';
+      let data = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event: ')) event = line.slice(7);
+        else if (line.startsWith('data: ')) data += line.slice(6);
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data);
+      if (event === 'accepted') handlers.onAccepted?.(payload);
+      else if (event === 'delta') handlers.onDelta?.(payload.text);
+      else if (event === 'done') handlers.onDone?.(payload);
+      else if (event === 'pending') handlers.onPending?.(payload);
+      else if (event === 'error') handlers.onError?.(payload);
+    }
+  }
+}
+
+/**
+ * Turns a voice question into text without asking it, so the words can be
+ * checked and corrected first. Transcribing is what costs the message; sending
+ * the words afterwards under the same requestId is not charged again.
+ */
+export async function transcribeAiVoice(
+  clip: Blob,
+  requestId: string,
+): Promise<{ transcript: string; remaining: number | null }> {
+  if (clip.size > MAX_AI_VOICE_BYTES) throw new Error('That recording is too long');
+  const media = await toDataUrl(clip);
+  return api.post<{ transcript: string; remaining: number | null }>('/api/ai/chat', {
+    kind: 'audio',
+    media,
+    transcribeOnly: true,
+    requestId,
+    timeZone: timeZone(),
+  });
+}
+
+/**
+ * Text as it streams in: `[[Title]]` markers show as the title, and a marker
+ * still being written is held back rather than flashing brackets.
+ */
+export function streamingText(content: string): string {
+  const open = content.lastIndexOf('[[');
+  const visible = open >= 0 && content.indexOf(']]', open) < 0 ? content.slice(0, open) : content;
+  return plainText(visible.replace(/\[\[([^\]|]+)(\|[^\]]*)?\]\]/g, '$1'));
 }
 
 /**
@@ -103,7 +216,22 @@ export type AiSegment = { text: string; href?: string };
 
 const LINK_RE = /\[\[([^\]|]+)\|([^\]|]+)\|([^\]]+)\]\]/g;
 
-export function parseAiContent(content: string): AiSegment[] {
+/**
+ * The model writes light markdown despite being asked for prose. The chat
+ * renders text, not markdown, so the marks are taken off rather than shown:
+ * list markers become bullets, emphasis keeps its words, headings their text.
+ */
+export function plainText(content: string): string {
+  return content
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+    .replace(/^([ \t]*)[*-][ \t]+/gm, '$1• ')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+    .replace(/__([^_\n]+?)__/g, '$1')
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+?)\*(?!\w)/g, '$1$2');
+}
+
+export function parseAiContent(raw: string): AiSegment[] {
+  const content = plainText(raw);
   const segments: AiSegment[] = [];
   let last = 0;
 
