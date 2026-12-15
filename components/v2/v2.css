@@ -53,6 +53,24 @@
   --v2-success: #2f6f4f; /* 5.6:1 on page */
   --v2-danger: #8f2420; /* destructive; darker than the primary red, and always labelled */
 
+  /* --- fills and washes ---------------------------------------------------
+     The brand fill is its own token because in Dark mode the red that reads
+     as text on charcoal is too light to carry white text: the two split, and
+     every button keeps the mockup's brick red with white on it. Each Light
+     value below is exactly the literal it replaced. */
+  --v2-fill: #a33c37;
+  --v2-fill-hover: #882f2b;
+  --v2-field: #fbf6f2; /* inputs and selects */
+  --v2-skeleton-hi: #f3e9e1;
+  --v2-selected-line: #e6c8c1;
+  --v2-hover-wash: rgba(43, 34, 33, 0.08);
+  --v2-quote-wash: rgba(255, 255, 255, 0.35);
+  --v2-chip-on-image: rgba(255, 250, 246, 0.92);
+  --v2-danger-wash: rgba(143, 36, 32, 0.08);
+  --v2-danger-line: rgba(143, 36, 32, 0.4);
+  --v2-scrim: rgba(43, 34, 33, 0.45);
+  --v2-shadow-pop: 0 1px 2px rgba(43, 34, 33, 0.06), 0 16px 40px -20px rgba(43, 34, 33, 0.45);
+
   /* --- shape, type, motion ----------------------------------------------- */
   --v2-radius: 6px; /* buttons, inputs, panels */
   --v2-radius-card: 6px;
@@ -152,6 +170,116 @@
   font-family: var(--v2-font-ui);
   font-weight: 400;
   -webkit-font-smoothing: antialiased;
+}
+
+/* ===========================================================================
+   DARK MODE — warm charcoal, ivory text, brick red
+   ---------------------------------------------------------------------------
+   Chosen in the account menu and stored on the device (lib/theme.ts); an
+   inline script in app/layout.tsx sets `data-theme="dark"` on <html> before
+   first paint, so there is no flash of the light palette. Light is the
+   default: no attribute, no change.
+
+   Only tokens change here — every component reads them — and the layout is
+   identical. The red splits in two: `--v2-accent` (text, borders, stars,
+   focus) is lightened to read on charcoal, while `--v2-fill` stays the
+   mockup's brick red under white text.
+
+   Contrast, measured (WCAG 2.x):
+     display #F6EEE8 on page #1E1716 .... 15.4:1   ink #EBE1DA on card 12.2:1
+     muted #B6A59E on page ............... 7.5:1   on card 6.6:1   on selected 5.8:1
+     red text #E0857C on page ............ 6.6:1   on card 5.9:1   on selected 5.1:1
+     white on fill #A33C37 ............... 6.4:1   on hover #B8463F 5.3:1
+     header text #F3EAE3 on #151010 .... 15.9:1   header red 7.0:1
+     chat text on own-bubble tint ...... 10.4:1
+   =========================================================================== */
+html[data-theme='dark'] .v2-theme {
+  color-scheme: dark;
+
+  --v2-bg: #1e1716;
+  --v2-surface: #2a2120;
+  --v2-raise: #352a28;
+  --v2-selected: #3e2724;
+  --v2-line: #3d312e;
+  --v2-line-strong: #6a5752;
+
+  --v2-header: #151010;
+  --v2-on-header: #f3eae3;
+  --v2-on-header-muted: #cdbdb5;
+  --v2-header-hover: rgba(243, 234, 227, 0.08);
+  --v2-header-accent: #e0857c;
+
+  --v2-display: #f6eee8;
+  --v2-ink: #ebe1da;
+  --v2-muted: #b6a59e;
+
+  --v2-accent: #e0857c;
+  --v2-accent-hover: #f0a39b;
+  --v2-on-accent: #ffffff;
+  --v2-accent-wash: rgba(224, 133, 124, 0.12);
+  --v2-focus: #e0857c;
+
+  --v2-star: #e0857c;
+  --v2-star-empty: #4d3f3b;
+  --v2-success: #6fc39a;
+  --v2-danger: #ef8a84;
+
+  --v2-fill: #a33c37;
+  --v2-fill-hover: #b8463f;
+  --v2-field: #2f2524;
+  --v2-skeleton-hi: #40332f;
+  --v2-selected-line: #6e3c36;
+  --v2-hover-wash: rgba(255, 255, 255, 0.08);
+  --v2-quote-wash: rgba(255, 255, 255, 0.04);
+  --v2-chip-on-image: rgba(30, 23, 22, 0.9);
+  --v2-danger-wash: rgba(239, 138, 132, 0.12);
+  --v2-danger-line: rgba(239, 138, 132, 0.45);
+  --v2-scrim: rgba(0, 0, 0, 0.6);
+  --v2-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -16px rgba(0, 0, 0, 0.8);
+  --v2-shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 40px -20px rgba(0, 0, 0, 0.85);
+
+  /* The bridge: the values it states as literals rather than through a
+     --v2-* token, restated for charcoal. On the older screens' own fills the
+     red is the light one, so the text on it turns dark (6.7:1). */
+  --v-sunk: #171211;
+  --v-faint: #948480;
+  --v-overlay: rgba(0, 0, 0, 0.6);
+  --v-warning: #e2b65c;
+  --v-on-accent: #1d1514;
+  --v-ink-rgb: 30, 23, 22;
+  --v-surface-rgb: 42, 33, 32;
+  --v-sunk-rgb: 23, 18, 17;
+  --v-raise-rgb: 53, 42, 40;
+  --v-accent-rgb: 224, 133, 124;
+  --v-accent-hi-rgb: 243, 234, 227;
+  --v-text-rgb: 235, 225, 218;
+  --v-danger-rgb: 239, 138, 132;
+  --bg-sunk: #171211;
+  --on-accent: #1d1514;
+  --line-soft: rgba(255, 255, 255, 0.08);
+  --warn: #e2b65c;
+
+  --chat-bg: #1a1413;
+  --chat-surface: #2a2120;
+  --chat-surface-raised: #352a28;
+  --chat-accent: #4a2a27;
+  --chat-border: #3d312e;
+  --chat-text: #f0e6df;
+  --chat-text-muted: #b6a59e;
+}
+
+/* The switch itself: a short colour fade, added by lib/theme.ts for the one
+   switch and removed after it. Colour properties only, so nothing moves; the
+   class is never added when reduced motion is on, and this rule is also
+   inert under it. */
+@media (prefers-reduced-motion: no-preference) {
+  html.v-theme-fade .v2-theme,
+  html.v-theme-fade .v2-theme *,
+  html.v-theme-fade .v2-theme *::before,
+  html.v-theme-fade .v2-theme *::after {
+    transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease,
+      fill 0.25s ease, stroke 0.25s ease, box-shadow 0.25s ease !important;
+  }
 }
 
 @media (max-width: 720px) {
@@ -361,7 +489,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-accent);
+  background: var(--v2-fill);
   color: var(--v2-on-accent);
   font-size: 11px;
   font-weight: 600;
@@ -435,6 +563,45 @@
   border: 0;
   border-top: 1px solid var(--v2-line);
   margin: 6px 4px;
+}
+
+/* Appearance: a two-way Light / Dark switch inside the account menu. The
+   active mode is a brick-red fill with white text and a checked state for
+   assistive tech; the other is a plain outlined segment. */
+.v2-theme .v2-appearance {
+  padding: 6px 8px 8px;
+}
+.v2-theme .v2-appearance-label {
+  display: block;
+  margin: 0 4px 8px;
+  color: var(--v2-muted);
+  font: 600 13px var(--v2-font-ui);
+}
+.v2-theme .v2-appearance-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--v2-line-strong);
+  border-radius: var(--v2-radius);
+  overflow: hidden;
+}
+.v2-theme .v2-menu .v2-appearance-seg button {
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 0;
+  font-weight: 500;
+}
+.v2-theme .v2-menu .v2-appearance-seg button[aria-checked='true'] {
+  background: var(--v2-fill);
+  color: var(--v2-on-accent);
+  cursor: default;
+}
+.v2-theme .v2-menu .v2-appearance-seg button[aria-checked='true'] svg {
+  color: currentColor;
+}
+.v2-theme .v2-theme-confirm .v2-dialog-title {
+  margin-bottom: 20px;
 }
 
 /* Phones and small tablets: the four sections move to the bottom bar
@@ -516,8 +683,8 @@
   min-height: 48px;
   padding: 0 28px;
   border-radius: var(--v2-radius);
-  border: 1.5px solid var(--v2-accent);
-  background: var(--v2-accent);
+  border: 1.5px solid var(--v2-fill);
+  background: var(--v2-fill);
   color: var(--v2-on-accent);
   font: 600 17px var(--v2-font-ui);
   text-decoration: none;
@@ -527,8 +694,8 @@
     color var(--v2-t) var(--v2-ease), transform 0.12s var(--v2-ease);
 }
 .v2-theme .v2-btn:hover {
-  background: var(--v2-accent-hover);
-  border-color: var(--v2-accent-hover);
+  background: var(--v2-fill-hover);
+  border-color: var(--v2-fill-hover);
 }
 .v2-theme .v2-btn:active {
   transform: scale(0.98);
@@ -584,7 +751,7 @@
   border-color: var(--v2-danger);
 }
 .v2-theme .v2-btn--danger:hover {
-  background: rgba(143, 36, 32, 0.08);
+  background: var(--v2-danger-wash);
   border-color: var(--v2-danger);
   color: var(--v2-danger);
 }
@@ -609,7 +776,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(43, 34, 33, 0.45);
+  background: var(--v2-scrim);
 }
 .v2-theme .v2-dialog {
   width: 100%;
@@ -620,7 +787,7 @@
   border: 1px solid var(--v2-line);
   border-radius: var(--v2-radius);
   background: var(--v2-surface);
-  box-shadow: 0 1px 2px rgba(43, 34, 33, 0.06), 0 16px 40px -20px rgba(43, 34, 33, 0.45);
+  box-shadow: var(--v2-shadow-pop);
 }
 .v2-theme .v2-dialog-title {
   margin: 0;
@@ -642,9 +809,9 @@
 .v2-theme .v2-dialog-error {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border: 1px solid rgba(143, 36, 32, 0.4);
+  border: 1px solid var(--v2-danger-line);
   border-radius: var(--v2-radius);
-  background: rgba(143, 36, 32, 0.08);
+  background: var(--v2-danger-wash);
   color: var(--v2-danger);
   font-size: 14px;
 }
@@ -858,7 +1025,7 @@
   width: 100%;
   border: 1px solid var(--v2-line-strong);
   border-radius: var(--v2-radius);
-  background: #fbf6f2;
+  background: var(--v2-field);
   color: var(--v2-ink);
   font: 400 16px/1.5 var(--v2-font-ui);
   transition: border-color var(--v2-t) var(--v2-ease), box-shadow var(--v2-t) var(--v2-ease);
@@ -891,7 +1058,7 @@
 
 /* --- shimmer skeleton (shared by every loading state) --------------------- */
 .v2-theme .v2-skeleton {
-  background: linear-gradient(90deg, var(--v2-raise) 0%, #f3e9e1 50%, var(--v2-raise) 100%);
+  background: linear-gradient(90deg, var(--v2-raise) 0%, var(--v2-skeleton-hi) 50%, var(--v2-raise) 100%);
   background-size: 200% 100%;
   animation: v2-shimmer 1.4s linear infinite;
   border-radius: var(--v2-radius-poster);
@@ -1036,7 +1203,7 @@
   padding: 0 38px 0 14px;
   border: 1px solid var(--v2-line-strong);
   border-radius: var(--v2-radius);
-  background: #fbf6f2
+  background: var(--v2-field)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23665653' stroke-width='1.6'/%3E%3C/svg%3E")
     no-repeat right 14px center;
   color: var(--v2-ink);

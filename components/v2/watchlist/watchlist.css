@@ -21,7 +21,7 @@
 .v2-theme .v2-wl-bar i {
   display: block;
   height: 100%;
-  background: var(--v2-accent);
+  background: var(--v2-fill);
   border-radius: inherit;
 }
 .v2-theme .v2-wl-actions {

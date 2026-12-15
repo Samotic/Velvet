@@ -183,6 +183,133 @@
   outline-color: #a33c37;
 }
 
+/* --- Dark mode ----------------------------------------------------------------
+   The same tokens restated for warm charcoal (see the Dark block in v2.css),
+   and the rules above that state a colour directly, overridden. Layout,
+   fields, fonts and flow are untouched; the Google button keeps its white
+   face and the brick-red button keeps white text (6.4:1).
+     ink #EBE1DA on card #2A2120 ... 12.2:1   muted #B6A59E 6.6:1
+     red link #E0857C on card ...... 5.9:1    label #D3C5BE 9.6:1 */
+html[data-theme='dark'] .v2-auth {
+  color-scheme: dark;
+  --v-ink: #1e1716;
+  --v-surface: #2a2120;
+  --v-nav: #151010;
+  --v-raise: #352a28;
+  --v-sunk: #171211;
+  --v-accent: #e0857c;
+  --v-accent-hi: #f0a39b;
+  --v-accent-mid: #e0857c;
+  --v-accent-dim: #3d312e;
+  --v-on-accent: #1d1514;
+  --v-text: #ebe1da;
+  --v-display: #f6eee8;
+  --v-mist: #b6a59e;
+  --v-mist-2: #b6a59e;
+  --v-faint: #948480;
+  --v-line: #3d312e;
+  --v-line-solid: #3d312e;
+  --v-success: #6fc39a;
+  --v-warning: #e2b65c;
+  --v-danger: #ef8a84;
+  --v-ink-rgb: 30, 23, 22;
+  --v-surface-rgb: 42, 33, 32;
+  --v-sunk-rgb: 23, 18, 17;
+  --v-raise-rgb: 53, 42, 40;
+  --v-accent-rgb: 224, 133, 124;
+  --v-accent-hi-rgb: 243, 234, 227;
+  --v-text-rgb: 235, 225, 218;
+  --v-danger-rgb: 239, 138, 132;
+  --bg: #1e1716;
+  --bg-raise: #2a2120;
+  --bg-sunk: #171211;
+  --bg-input: #2f2524;
+  --accent: #e0857c;
+  --accent-bright: #e0857c;
+  --accent-light: #f0a39b;
+  --accent-pale: #ebe1da;
+  --accent-deep: #3d312e;
+  --white: #f6eee8;
+  --cream: #ebe1da;
+  --display: #f6eee8;
+  --ink: #ebe1da;
+  --muted: #b6a59e;
+  --muted-2: #b6a59e;
+  --on-accent: #1d1514;
+  --line: #3d312e;
+  --line-soft: #3d312e;
+  --line-strong: #6a5752;
+  --line-accent: #e0857c;
+  --card: #2a2120;
+  --card-hover: #352a28;
+  --ok: #6fc39a;
+  --bad: #ef8a84;
+  --warn: #e2b65c;
+  color: #ebe1da;
+}
+html[data-theme='dark'] .v2-auth .auth-card,
+html[data-theme='dark'] .v2-auth .auth-panel-inner {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -20px rgba(0, 0, 0, 0.8);
+}
+html[data-theme='dark'] .v2-auth .auth-aside {
+  --v-ink-rgb: 21, 16, 16;
+  background: #151010;
+  border-right-color: #3d312e;
+}
+html[data-theme='dark'] .v2-auth .field-label {
+  color: #d3c5be;
+}
+html[data-theme='dark'] .v2-auth .input {
+  border-color: #6a5752;
+}
+html[data-theme='dark'] .v2-auth .input:hover {
+  border-color: #8a756f;
+}
+html[data-theme='dark'] .v2-auth .input:focus {
+  border-color: #e0857c;
+  outline-color: rgba(224, 133, 124, 0.4);
+}
+html[data-theme='dark'] .v2-auth .input:-webkit-autofill,
+html[data-theme='dark'] .v2-auth .input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ebe1da;
+  -webkit-box-shadow: 0 0 0 1000px #2f2524 inset;
+  caret-color: #ebe1da;
+}
+html[data-theme='dark'] .v2-auth .input-action:hover,
+html[data-theme='dark'] .v2-auth .auth-alt a,
+html[data-theme='dark'] .v2-auth .field-label-link {
+  color: #e0857c;
+}
+html[data-theme='dark'] .v2-auth .auth-alt a:hover,
+html[data-theme='dark'] .v2-auth .field-label-link:hover {
+  color: #f0a39b;
+}
+html[data-theme='dark'] .v2-auth .btn-fill:hover {
+  background: #b8463f;
+  border-color: #b8463f;
+}
+html[data-theme='dark'] .v2-auth .form-error {
+  background: rgba(239, 138, 132, 0.12);
+  border-color: rgba(239, 138, 132, 0.45);
+  color: #ef8a84;
+}
+html[data-theme='dark'] .v2-auth .btn-google {
+  border-color: #6a5752;
+}
+html[data-theme='dark'] .v2-auth .btn-google:hover {
+  box-shadow: 0 4px 14px -8px rgba(0, 0, 0, 0.8);
+}
+html[data-theme='dark'] .v2-auth :focus-visible {
+  outline-color: #e0857c;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html.v-theme-fade .v2-auth,
+  html.v-theme-fade .v2-auth * {
+    transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v2-auth .btn-google:hover {
     transform: none;

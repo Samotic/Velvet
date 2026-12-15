@@ -3,6 +3,7 @@ import { Barlow_Condensed, DM_Serif_Display, Inter } from 'next/font/google';
 
 import { AuthProvider } from '@/components/auth/AuthProvider';
 import { ToastProvider } from '@/components/Toast';
+import { THEME_SCRIPT } from '@/lib/themeScript';
 
 import './globals.css';
 
@@ -91,7 +92,19 @@ export const viewport: Viewport = {
  */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${dmSerif.variable} ${barlow.variable}`}>
+    // suppressHydrationWarning: the theme script sets data-theme on <html>
+    // before React hydrates, so the attribute legitimately differs from the
+    // server's markup. It covers this element's attributes only.
+    <html
+      lang="en"
+      className={`${inter.variable} ${dmSerif.variable} ${barlow.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        {/* Light / Dark, applied before first paint so a reload never flashes
+            the other palette. See lib/theme.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
         <AuthProvider>
           <ToastProvider>{children}</ToastProvider>
