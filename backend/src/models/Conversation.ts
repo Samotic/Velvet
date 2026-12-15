@@ -45,6 +45,11 @@ export interface IConversation {
   /** What each participant should see, keyed by user id. */
   lastFor: Map<string, IConversationPreview>;
   unread: Map<string, number>;
+  /**
+   * Participants who muted this conversation. Muting silences alerts only:
+   * messages still arrive and still count as unread.
+   */
+  mutedBy: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -78,6 +83,7 @@ const conversationSchema = new Schema<IConversation>(
       default: () => new Map<string, IConversationPreview>(),
     },
     unread: { type: Map, of: Number, default: () => new Map<string, number>() },
+    mutedBy: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
   },
   {
     timestamps: true,

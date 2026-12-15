@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { Types } from 'mongoose';
 
 import { Rating } from '../models/Rating';
-import { User } from '../models/User';
+import { LAST_SEEN_VISIBILITIES, User } from '../models/User';
 import { viewerId } from '../middleware/auth';
 import {
   isValidImageDataUrl,
@@ -132,6 +132,20 @@ export async function updateMe(req: Request, res: Response): Promise<Response> {
         return fail(res, 'Read receipts must be true or false', 422);
       }
       patch.readReceipts = body.readReceipts;
+    }
+
+    if (body.muteAllMessages !== undefined) {
+      if (typeof body.muteAllMessages !== 'boolean') {
+        return fail(res, 'Mute must be true or false', 422);
+      }
+      patch.muteAllMessages = body.muteAllMessages;
+    }
+
+    if (body.lastSeenVisibility !== undefined) {
+      if (!(LAST_SEEN_VISIBILITIES as readonly unknown[]).includes(body.lastSeenVisibility)) {
+        return fail(res, 'Last seen must be exact, recently or hidden', 422);
+      }
+      patch.lastSeenVisibility = body.lastSeenVisibility;
     }
 
     if (Array.isArray(body.pinnedFilms)) {

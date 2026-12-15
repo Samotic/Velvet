@@ -7,6 +7,7 @@ import * as catalog from '../controllers/catalogController';
 import * as feedCtl from '../controllers/feedController';
 import * as messages from '../controllers/messageController';
 import * as notifications from '../controllers/notificationController';
+import * as push from '../controllers/pushController';
 import * as ratings from '../controllers/ratingController';
 import * as users from '../controllers/userController';
 import * as watchlist from '../controllers/watchlistController';
@@ -154,9 +155,23 @@ router.get('/ai/picks', requireAuth, ai.picks);
 // every screen, and a 403 storm there would be noise for no benefit.
 router.get('/messages/conversations', requireAuth, requireVerified, messages.conversations);
 router.get('/messages/unread-count', requireAuth, messages.unreadCount);
+// Per-conversation counts for the inbox rows and the badge. Ungated like
+// unread-count, and registered before `/messages/:userId` so "unread" is not
+// read as a user id.
+router.get('/messages/unread', requireAuth, messages.unreadSummary);
 router.get('/messages/:userId', requireAuth, requireVerified, messages.thread);
 router.post('/messages/:userId/send', requireAuth, requireVerified, messages.send);
 router.put('/messages/:userId/read', requireAuth, requireVerified, messages.markRead);
+// Alerts only, for me only; messages still arrive and count as unread.
+router.post('/messages/:userId/mute', requireAuth, requireVerified, messages.mute);
+router.delete('/messages/:userId/mute', requireAuth, requireVerified, messages.unmute);
+
+/* ---------------------------------- push ---------------------------------- */
+
+// Opt-in browser alerts while Velvet is closed. The key is public by design.
+router.get('/push/key', push.key);
+router.post('/push/subscribe', requireAuth, push.subscribe);
+router.delete('/push/subscribe', requireAuth, push.unsubscribe);
 
 /**
  * Edit and delete are addressed by **message** id, not by the other person's.
