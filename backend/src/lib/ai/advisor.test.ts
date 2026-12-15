@@ -83,8 +83,9 @@ test('a partly-filled profile prints only the parts it has', () => {
 
 test('replies in the user\'s language and admits uncertainty', () => {
   const out = buildSystemPrompt(FULL);
-  assert.match(out, /Persian \(Farsi\) in Persian script/);
+  assert.match(out, /Persian \(Farsi\) in\s+Persian script/);
   assert.match(out, /Turkish in Turkish/);
+  assert.match(out, /LATEST message/);
   assert.match(out, /Never invent a title/);
   assert.match(out, /Never claim a preference/);
 });
