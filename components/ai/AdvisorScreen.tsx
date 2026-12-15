@@ -21,6 +21,12 @@ import {
   streamingText,
   SUGGESTED_QUESTIONS,
   transcribeAiVoice,
+  identifyMedia,
+  identifyFileProblem,
+  IDENTIFY_IMAGE_TYPES,
+  IDENTIFY_LABEL_RE,
+  IDENTIFY_VIDEO_TYPES,
+  type IdentifyInput,
 } from '@/lib/ai';
 import { micMessage, useRecorder } from '@/components/messages/useRecorder';
 import { MAX_VOICE_SECONDS } from '@/lib/messages';
@@ -81,6 +87,16 @@ function Advisor() {
   /** A short, non-error voice notice (silence, mic trouble) shown under the field. */
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
+  /* "What is this from?": one attachment at a time, with the draft as its note. */
+  const [attachMenu, setAttachMenu] = useState(false);
+  const [attachment, setAttachment] = useState<{ input: IdentifyInput; preview: string | null; name: string } | null>(null);
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  /** The file behind each identify question, kept in memory so Retry can resend it. Never stored. */
+  const identifyPayloads = useRef(new Map<string, { input: IdentifyInput; note: string }>());
+  const imageInput = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
+  const attachWrap = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
 
   const logRef = useRef<HTMLDivElement>(null);
@@ -290,10 +306,115 @@ function Advisor() {
     [patchAnswer],
   );
 
+  /**
+   * Sends a picture, clip or link with an optional note. Shown at once as a
+   * question and a pending answer; a retry reuses the request id and the file.
+   */
+  const identify = useCallback(
+    async (input: IdentifyInput, note: string, retryOf?: string) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
+      const requestId = retryOf ?? newRequestId();
+      identifyPayloads.current.set(requestId, { input, note });
+      const head = input.kind === 'link' ? `🔗 ${input.url}` : input.kind === 'image' ? '🖼 Screenshot' : '🎬 Video clip';
+      const label = `${head} — ${note || 'What is this from?'}`;
+      if (retryOf) {
+        patchAnswer(requestId, { status: 'pending', error: null, fallback: false, content: '', media: [] });
+      } else {
+        const now = new Date().toISOString();
+        setMessages((prev) => [
+          ...prev,
+          { id: `local-u-${requestId}`, role: 'user', content: label, suggestions: [], createdAt: now, requestId },
+          { id: `local-a-${requestId}`, role: 'assistant', content: '', suggestions: [], createdAt: now, requestId, status: 'pending' },
+        ]);
+        setDraft('');
+        setAttachment(null);
+        setLinkDraft(null);
+        setAttachError(null);
+      }
+      try {
+        const r = await identifyMedia(input, note, requestId);
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.requestId !== requestId) return m;
+            return m.role === 'user' ? { ...r.userMessage, requestId } : { ...r.message, requestId };
+          }),
+        );
+        if (r.remaining != null) setRemaining(r.remaining);
+        if (r.message.status === 'complete') identifyPayloads.current.delete(requestId);
+      } catch (err) {
+        const status = err instanceof ApiError ? err.status : 0;
+        const message = err instanceof ApiError ? err.message : 'Could not send that. Check your connection and try again.';
+        const code = status === 429 ? 'limit' : status === 0 ? 'network' : status === 413 || status === 415 || status === 422 ? 'blocked' : /quota|used up|resets/i.test(message) ? 'quota' : 'error';
+        patchAnswer(requestId, { status: 'failed', error: localFailure(code, message) });
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+        inputRef.current?.focus();
+      }
+    },
+    [patchAnswer],
+  );
+
   function retry(answer: AiMessage) {
     const question = messages.find((m) => m.role === 'user' && m.requestId === answer.requestId);
-    if (question && answer.requestId) void ask(question.content, answer.requestId);
+    if (!question || !answer.requestId) return;
+    const held = identifyPayloads.current.get(answer.requestId);
+    if (held) return void identify(held.input, held.note, answer.requestId);
+    // The file is never stored, so after a reload there is nothing to resend.
+    if (IDENTIFY_LABEL_RE.test(question.content)) return toast.bad('Attach the picture, clip or link again to try once more.');
+    void ask(question.content, answer.requestId);
   }
+
+  async function pickFile(kind: 'image' | 'video', file: File | undefined) {
+    setAttachMenu(false);
+    if (!file) return;
+    const problem = await identifyFileProblem(file, kind);
+    if (problem) {
+      setAttachError(problem);
+      return;
+    }
+    setAttachError(null);
+    setLinkDraft(null);
+    setAttachment({ input: { kind, file }, preview: URL.createObjectURL(file), name: file.name || (kind === 'image' ? 'Image' : 'Video') });
+    inputRef.current?.focus();
+  }
+
+  function addLink() {
+    const url = (linkDraft ?? '').trim();
+    if (!/^https?:\/\/(www\.|m\.)?(instagram\.com|instagr\.am)\/\S+/i.test(url)) {
+      setAttachError('Paste an Instagram post or reel link, like instagram.com/reel/…');
+      return;
+    }
+    setAttachError(null);
+    setAttachment({ input: { kind: 'link', url }, preview: null, name: url });
+    setLinkDraft(null);
+    inputRef.current?.focus();
+  }
+
+  function removeAttachment() {
+    if (attachment?.preview) URL.revokeObjectURL(attachment.preview);
+    setAttachment(null);
+  }
+
+  function send() {
+    if (attachment) void identify(attachment.input, draft.trim());
+    else void ask(draft);
+  }
+
+  useEffect(() => {
+    if (!attachMenu) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !attachWrap.current?.contains(e.target as Node)) setAttachMenu(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [attachMenu]);
 
   // A question arriving via `?q=` (from a detail page's "Ask AI") sends itself
   // once the history has loaded, so it lands after any prior conversation.
@@ -388,7 +509,7 @@ function Advisor() {
     // Enter sends; Shift+Enter is a newline.
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void ask(draft);
+      send();
     }
   }
 
@@ -524,13 +645,123 @@ function Advisor() {
               </button>
             </div>
           ) : (
+            <>
+            {(attachment || linkDraft !== null || attachError) && (
+              <div className="ai-attach-tray">
+                {linkDraft !== null && !attachment && (
+                  <div className="ai-attach-link">
+                    <input
+                      type="url"
+                      inputMode="url"
+                      autoFocus
+                      value={linkDraft}
+                      onChange={(e) => setLinkDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addLink();
+                        }
+                        if (e.key === 'Escape') setLinkDraft(null);
+                      }}
+                      placeholder="Paste an Instagram post or reel link"
+                      aria-label="Instagram link"
+                    />
+                    <button type="button" className="ai-attach-add" onClick={addLink}>
+                      Add
+                    </button>
+                    <button type="button" className="ai-attach-x" onClick={() => setLinkDraft(null)} aria-label="Cancel link">
+                      <Close />
+                    </button>
+                  </div>
+                )}
+                {attachment && (
+                  <div className="ai-attach-chip">
+                    {attachment.input.kind === 'image' && attachment.preview && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={attachment.preview} alt="" className="ai-attach-thumb" />
+                    )}
+                    {attachment.input.kind === 'video' && attachment.preview && (
+                      <video src={attachment.preview} muted playsInline preload="metadata" className="ai-attach-thumb" aria-hidden="true" />
+                    )}
+                    <span className="ai-attach-name">
+                      <span className="ai-attach-kind">
+                        {attachment.input.kind === 'image' ? 'Image' : attachment.input.kind === 'video' ? 'Video' : 'Instagram link'}
+                      </span>
+                      <span className="ai-attach-file">{attachment.name}</span>
+                    </span>
+                    <button type="button" className="ai-attach-x" onClick={removeAttachment} aria-label="Remove attachment">
+                      <Close />
+                    </button>
+                  </div>
+                )}
+                {attachError && (
+                  <p className="ai-attach-error" role="alert">
+                    {attachError}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="composer-row">
+              <div className="ai-attach" ref={attachWrap}>
+                <button
+                  type="button"
+                  className="ai-mic"
+                  disabled={locked}
+                  aria-haspopup="menu"
+                  aria-expanded={attachMenu}
+                  onClick={() => setAttachMenu((o) => !o)}
+                  aria-label="Identify a film, series or game from a link, image or video"
+                  title="What is this from?"
+                >
+                  <Plus />
+                </button>
+                {attachMenu && (
+                  <div className="ai-attach-menu" role="menu">
+                    <p className="ai-attach-menu-head">What is this from?</p>
+                    <button type="button" role="menuitem" onClick={() => { setAttachMenu(false); setAttachment(null); setLinkDraft(''); }}>
+                      Share an Instagram link
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => imageInput.current?.click()}>
+                      Upload a screenshot
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => videoInput.current?.click()}>
+                      Upload a short video
+                    </button>
+                  </div>
+                )}
+                <input
+                  ref={imageInput}
+                  type="file"
+                  accept={IDENTIFY_IMAGE_TYPES.join(',')}
+                  hidden
+                  onChange={(e) => {
+                    void pickFile('image', e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <input
+                  ref={videoInput}
+                  type="file"
+                  accept={IDENTIFY_VIDEO_TYPES.join(',')}
+                  hidden
+                  onChange={(e) => {
+                    void pickFile('video', e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
               <textarea
                 ref={inputRef}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={transcribing ? 'Writing out what you said… (you can keep typing)' : 'What are you in the mood for?'}
+                placeholder={
+                  transcribing
+                    ? 'Writing out what you said… (you can keep typing)'
+                    : attachment
+                      ? 'Add a note (optional): a line you remember, where you saw it…'
+                      : 'What are you in the mood for?'
+                }
                 rows={1}
                 aria-label="Message the advisor"
               />
@@ -550,13 +781,14 @@ function Advisor() {
               <button
                 type="button"
                 className="send-btn"
-                disabled={!draft.trim() || busy}
-                onClick={() => void ask(draft)}
-                aria-label="Send"
+                disabled={attachment ? busy : !draft.trim() || busy}
+                onClick={send}
+                aria-label={attachment ? 'Send for identification' : 'Send'}
               >
                 <Send />
               </button>
             </div>
+            </>
           )}
 
           {heldClip && !recorder.recording && (

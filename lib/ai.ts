@@ -251,3 +251,69 @@ export function parseAiContent(raw: string): AiSegment[] {
   if (last < content.length) segments.push({ text: content.slice(last) });
   return segments.length ? segments : [{ text: content }];
 }
+
+/* --------------------------- "what is this from?" -------------------------- */
+
+/** Mirrors the server's caps in `POST /api/ai/identify`. */
+export const MAX_IDENTIFY_IMAGE_BYTES = 6 * 1024 * 1024;
+export const MAX_IDENTIFY_VIDEO_BYTES = 15 * 1024 * 1024;
+export const MAX_IDENTIFY_VIDEO_SECONDS = 60;
+export const IDENTIFY_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+export const IDENTIFY_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
+
+export type IdentifyInput = { kind: 'image' | 'video'; file: File } | { kind: 'link'; url: string };
+
+/** Why a picked file cannot be sent, or null when it can. Checked before upload. */
+export async function identifyFileProblem(file: File, kind: 'image' | 'video'): Promise<string | null> {
+  const type = (file.type || '').toLowerCase();
+  if (kind === 'image') {
+    if (!IDENTIFY_IMAGE_TYPES.includes(type)) return 'Use a JPEG, PNG, WebP or HEIC image.';
+    if (file.size > MAX_IDENTIFY_IMAGE_BYTES) return 'That image is over 6 MB. Try a screenshot instead.';
+    return null;
+  }
+  if (!IDENTIFY_VIDEO_TYPES.includes(type)) return 'Use an MP4, MOV or WebM video.';
+  if (file.size > MAX_IDENTIFY_VIDEO_BYTES) return 'That video is over 15 MB. Trim it to the part you want identified (about 30 seconds).';
+  const seconds = await videoSeconds(file);
+  if (seconds != null && seconds > MAX_IDENTIFY_VIDEO_SECONDS) return `That video is ${Math.round(seconds)} seconds long. Trim it to under a minute.`;
+  return null;
+}
+
+function videoSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    const done = (n: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(n);
+    };
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => done(Number.isFinite(v.duration) ? v.duration : null);
+    v.onerror = () => done(null);
+    setTimeout(() => done(null), 5000);
+    v.src = url;
+  });
+}
+
+function fileDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('Could not read that file'));
+    r.readAsDataURL(file);
+  });
+}
+
+/**
+ * Asks which film, series or game a picture, clip or Instagram link is from.
+ * A retry sends the same requestId and the same file: the server keeps one
+ * question and charges at most once for a successful answer.
+ */
+export async function identifyMedia(input: IdentifyInput, note: string, requestId: string): Promise<AiChatResponse & { linkStatus?: string }> {
+  const body: Record<string, unknown> = { requestId, note, timeZone: timeZone() };
+  if (input.kind === 'link') body.link = input.url;
+  else body.media = (await fileDataUrl(input.file)).replace(/^data:([^;,]+);[^,]*?base64,/, 'data:$1;base64,');
+  return api.post('/api/ai/identify', body);
+}
+
+/** The stored label for an identify question starts with one of these. */
+export const IDENTIFY_LABEL_RE = /^(\uD83D\uDDBC|\uD83C\uDFAC|\uD83D\uDD17)/;
