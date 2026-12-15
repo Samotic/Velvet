@@ -92,10 +92,16 @@ export const env = {
    * the pinned model is spent the second one is usually the difference between
    * a working advisor and a dead one for the rest of the day.
    *
+   * A comma-separated list of exact ids, tried in order. The default used to
+   * be the pinned model itself, which meant production had no fallback at all:
+   * when gemini-3.6-flash stalled (measured December 2026: no first word within
+   * 45s, twice, called directly), the hedge had nothing to ask. The two lite
+   * models started in 0.7-1.1s on the same key at the same moment.
+   *
    * Set it to the same value as GEMINI_MODEL, or to an empty string, to turn
    * the fallback off.
    */
-  geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.6-flash',
+  geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.5-flash-lite,gemini-3.1-flash-lite',
 
   /* Anthropic — retained behind the flag until the migration is signed off. */
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',

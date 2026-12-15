@@ -10,6 +10,8 @@
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Images or a short video sent with this turn, as base64. Never stored. */
+  attachments?: { mimeType: string; data: string }[];
 }
 
 export interface ChatOptions {
@@ -21,6 +23,14 @@ export interface ChatOptions {
   json?: boolean;
   /** JSON schema, used only when `json` is true. */
   schema?: object;
+  /**
+   * Ask for the whole answer in one response instead of a stream. For callers
+   * that show nothing until the answer is complete and checked; Gemini's
+   * streamed JSON broke part-way ("Incomplete JSON segment") repeatedly.
+   */
+  oneShot?: boolean;
+  /** How long the first model may take before the next is asked as well. */
+  hedgeAfterMs?: number;
 }
 
 export interface ChatResult {

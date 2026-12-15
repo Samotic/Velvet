@@ -127,8 +127,17 @@ const MAX_COOLDOWN_MS = 24 * 60 * 60_000;
 /** Set while the pinned model is known to be refusing. Process-local. */
 let primaryBlockedUntil = 0;
 
-const fallbackModel = env.geminiFallbackModel.trim();
-const hasFallback = fallbackModel !== '' && fallbackModel !== env.geminiModel;
+/** Exact ids, in order, never the pinned model itself and never twice. */
+export function parseFallbacks(raw: string, primary: string): string[] {
+  const out: string[] = [];
+  for (const id of raw.split(',').map((s) => s.trim())) {
+    if (id && id !== primary && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+const fallbackModels = parseFallbacks(env.geminiFallbackModel, env.geminiModel);
+const hasFallback = fallbackModels.length > 0;
+const fallbackModel = fallbackModels.join(', ');
 
 /**
  * Which models to try, in order.
@@ -140,8 +149,8 @@ const hasFallback = fallbackModel !== '' && fallbackModel !== env.geminiModel;
 function modelOrder(): string[] {
   if (!hasFallback) return [env.geminiModel];
   return Date.now() < primaryBlockedUntil
-    ? [fallbackModel, env.geminiModel]
-    : [env.geminiModel, fallbackModel];
+    ? [...fallbackModels, env.geminiModel]
+    : [env.geminiModel, ...fallbackModels];
 }
 
 /** Records that a model cannot serve, so later requests skip it immediately. */
@@ -201,7 +210,10 @@ async function withModelFallback<T>(
 const toContents = (messages: ChatMessage[]): Content[] =>
   messages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
+    parts: [
+      ...(m.attachments ?? []).map((a) => ({ inlineData: { mimeType: a.mimeType, data: a.data } })),
+      { text: m.content },
+    ],
   }));
 
 /**
@@ -443,7 +455,7 @@ export const geminiProvider: AIProvider = {
  * advisor look like it never answered. The first is not cancelled: whichever starts
  * first wins, so a slow-but-working answer is never thrown away.
  */
-export const HEDGE_AFTER_MS = 6_000;
+export const HEDGE_AFTER_MS = 3_500;
 /**
  * A model that won but needed the hedge to get there is tried second next
  * time. Not lower: a merely sluggish start from the fast model must not hand
@@ -483,6 +495,9 @@ interface Attempt {
 interface HedgedRequest {
   contents: Content[];
   config: (level: ThinkingLevel) => Record<string, unknown>;
+  /** One response, not a stream: "started" then means "finished". */
+  oneShot?: boolean;
+  hedgeAfterMs?: number;
 }
 
 function startAttempt(ai: GoogleGenAI, model: string, request: HedgedRequest): Attempt {
@@ -504,11 +519,12 @@ function startAttempt(ai: GoogleGenAI, model: string, request: HedgedRequest): A
       let text = '';
       let last: GenerateContentResponse | null = null;
       try {
-        const iterable = await ai.models.generateContentStream({
-          model,
-          contents: request.contents,
-          config: { ...request.config(level), abortSignal: controller.signal },
-        });
+        const params = { model, contents: request.contents, config: { ...request.config(level), abortSignal: controller.signal } };
+        const iterable = request.oneShot
+          ? (async function* () {
+              yield await ai.models.generateContent(params);
+            })()
+          : await ai.models.generateContentStream(params);
         for await (const chunk of iterable) {
           last = chunk;
           const piece = chunk.text;
@@ -576,7 +592,10 @@ function streamWithDeadlines(
   messages: ChatMessage[],
   opts: ChatOptions & { onDelta?: (text: string) => void; onModel?: (model: string) => void },
 ): Promise<ChatResult & { firstTextMs: number | null }> {
-  return hedged({ contents: toContents(messages), config: (level) => buildConfig(opts, level) }, opts);
+  return hedged(
+    { contents: toContents(messages), config: (level) => buildConfig(opts, level), oneShot: opts.oneShot, hedgeAfterMs: opts.hedgeAfterMs },
+    opts,
+  );
 }
 
 async function hedged(
@@ -587,6 +606,7 @@ async function hedged(
   const startedAt = Date.now();
   const deadline = startedAt + TOTAL_MS;
   const order = streamOrder();
+  const hedgeAfter = request.hedgeAfterMs ?? HEDGE_AFTER_MS;
   const queue = [...order];
   const live: Attempt[] = [];
   let lastError: unknown = null;
@@ -601,7 +621,7 @@ async function hedged(
     if (!model) return false;
     opts.onModel?.(model);
     live.push(startAttempt(ai, model, request));
-    hedgeAt = Date.now() + HEDGE_AFTER_MS;
+    hedgeAt = Date.now() + hedgeAfter;
     return true;
   };
   const stopAll = () => live.splice(0).forEach((a) => a.abort());
@@ -613,7 +633,7 @@ async function hedged(
       // the deadline. Overload usually clears in seconds; quota never does.
       if (busyRound || busy.length === 0) break;
       const waitMs = Math.min(Math.max(...busy.map((b) => b.waitMs ?? BUSY_RETRY_MS)), MAX_BUSY_WAIT_MS);
-      if (Date.now() + waitMs + HEDGE_AFTER_MS >= deadline) break;
+      if (Date.now() + waitMs + hedgeAfter >= deadline) break;
       busyRound = true;
       console.warn(`ai gemini: every model busy; one more try in ${waitMs}ms`);
       await new Promise((r) => setTimeout(r, waitMs));
@@ -653,7 +673,15 @@ async function hedged(
       const outage = capacityOutage(err);
       if (outage) noteOutage(outcome.a.model, outage.retryAfterMs, outage.kind);
       if (outage?.kind === 'busy') busy.push({ model: outcome.a.model, waitMs: outage.retryAfterMs });
-      else if (live.length === 0) throw err; // a real error, nothing else running
+      else if (live.length === 0) {
+        // A bad request (4xx) would fail the same way on any model, at double
+        // the cost. A broken stream or a 5xx is that model's problem: the next
+        // one is asked instead of ending the answer.
+        const status = err instanceof AIError ? err.status : undefined;
+        const final = status !== undefined && status >= 400 && status < 500;
+        if (final || !launch()) throw err;
+        console.warn(`ai gemini: ${outcome.a.model} failed (${err instanceof Error ? err.message.slice(0, 80) : 'error'}); asking ${live[live.length - 1].model}`);
+      }
       continue;
     }
     // Timer: the deadline, or time to ask a second model alongside.
@@ -661,7 +689,7 @@ async function hedged(
     if (canHedge) {
       const slow = live[0];
       slowUntil.set(slow.model, Date.now() + SLOW_COOLDOWN_MS);
-      console.warn(`ai gemini: ${slow.model} has not started after ${HEDGE_AFTER_MS}ms; asking ${queue[0]} as well`);
+      console.warn(`ai gemini: ${slow.model} has not started after ${hedgeAfter}ms; asking ${queue[0]} as well`);
       launch();
     }
   }
@@ -674,7 +702,8 @@ async function hedged(
   for (const a of live) if (a !== winner) a.abort();
   opts.onModel?.(winner.model);
   const startMs = (winner.firstAt() ?? Date.now()) - winner.startedAt;
-  if (startMs > SLOW_START_MS && order.length > 1) {
+  // A one-shot answer "starts" when it is finished, so its time says nothing about a slow start.
+  if (!request.oneShot && startMs > SLOW_START_MS && order.length > 1) {
     slowUntil.set(winner.model, Date.now() + SLOW_COOLDOWN_MS);
     console.warn(`ai gemini: ${winner.model} took ${startMs}ms to start; trying others first for ${SLOW_COOLDOWN_MS / 60_000} min`);
   } else {

@@ -15,6 +15,8 @@ import {
   extractTitles,
   followUps,
   supportsVoice,
+  supportsVision,
+  identifyMedia,
   transcribe,
   type Outage,
   type TasteProfile,
@@ -40,6 +42,13 @@ import {
   type Signals,
 } from '../services/advisorRetrieval';
 import { fail, ok } from '../utils/http';
+import { guessLanguage, identifyStrings, type IdentifySource } from '../lib/ai/identify';
+import {
+  fetchInstagramPreview,
+  fetchPreviewImage,
+  parseInstagramUrl,
+  verifyCandidates,
+} from '../services/mediaIdentify';
 import { clean, str } from '../utils/validation';
 
 /**
@@ -420,7 +429,7 @@ async function answerTurn(opts: {
   timeZone?: string;
   route: string;
   emit?: Emit;
-}): Promise<{ row: Record<string, unknown>; error: ErrorInfo | null }> {
+}): Promise<{ row: Record<string, unknown>; error: ErrorInfo | null; model?: string }> {
   const t0 = Date.now();
   const stage: Record<string, number | string> = {};
   const request = parseRequest(opts.question);
@@ -490,7 +499,7 @@ async function answerTurn(opts: {
     );
     stage.total = Date.now() - t0;
     console.log(`ai req=${short(opts.answerId)} route=${opts.route} ${fmt(stage)} outcome=ok`);
-    return { row: row!.toJSON(), error: null };
+    return { row: row!.toJSON(), error: null, model: typeof stage.model === 'string' ? stage.model : undefined };
   } catch (err) {
     const info = categorise(err);
     stage.total = Date.now() - t0;
@@ -691,7 +700,7 @@ export async function chatStream(req: Request, res: Response): Promise<Response 
       emit('pending', { message: turns.answer.toJSON() });
     } else {
       const context = body.context as Record<string, unknown> | undefined;
-      const { row, error } = await answerTurn({
+      const { row, error, model } = await answerTurn({
         userId,
         profile,
         conversationId,
@@ -708,7 +717,8 @@ export async function chatStream(req: Request, res: Response): Promise<Response 
         if ((row as { status?: string }).status === 'complete') emit('done', { message: row, remaining, fallback: true, error });
         else emit('error', { ...error, message: error.message, messageId: String(turns.answer._id) });
       } else {
-        emit('done', { message: row, remaining });
+        // The model that answered: not secret, and what a speed report needs.
+        emit('done', { message: row, remaining, model });
       }
     }
     clearInterval(beat);
@@ -793,7 +803,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
     }
 
     const context = body.context as Record<string, unknown> | undefined;
-    const { row, error } = await answerTurn({
+    const { row, error, model } = await answerTurn({
       userId,
       profile,
       conversationId: user.aiConversationId ?? null,
@@ -812,7 +822,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
       const status = error.code === 'blocked' ? 422 : error.code === 'timeout' ? 504 : error.code === 'error' ? 502 : 503;
       return fail(res, error.code === 'blocked' ? `AI_BLOCKED: ${error.message}` : error.message, status);
     }
-    return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining });
+    return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, model });
   } catch (err) {
     if (consumed) await refundQuota(userId).catch(() => {});
     const info = categorise(err);
@@ -918,6 +928,175 @@ export async function picks(req: Request, res: Response): Promise<Response> {
   } catch (err) {
     console.error('ai picks error:', err);
     return fail(res, 'Could not load your picks', 502);
+  }
+}
+
+/* ------------------------------- identify -------------------------------- */
+
+/** What an upload may be. Gemini reads all of these inline. */
+const MEDIA_RE = /^data:(image\/(?:jpeg|png|webp|heic|heif)|video\/(?:mp4|quicktime|webm));base64,([A-Za-z0-9+/]+={0,2})$/;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+const MAX_NOTE = 500;
+
+/** The stored stand-in for the upload: the bytes are never kept. */
+function questionLabel(source: IdentifySource, note: string, link: string | null): string {
+  const head = source === 'image' ? '🖼 Screenshot' : source === 'video' ? '🎬 Video clip' : `🔗 ${link}`;
+  return note ? `${head} — ${note}` : `${head} — What is this from?`;
+}
+
+/**
+ * POST /api/ai/identify — which film, series or game is this?
+ *
+ * Takes one of: `media` (a data URL — an image, or a short video), or `link`
+ * (an Instagram post or reel). Plus an optional `note` and the usual
+ * `requestId`. Stored as an ordinary user turn (a label, never the bytes) and
+ * an assistant answer, so it is part of the conversation after a reload.
+ *
+ * A link that cannot be read costs nothing and calls no model: the answer says
+ * so and asks for an upload. Every candidate the model names is looked up in
+ * the catalogue, and only a match becomes a card or a link.
+ */
+export async function identify(req: Request, res: Response): Promise<Response> {
+  const userId = req.user!.userId;
+  let consumed = false;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const note = clean(body.note, MAX_NOTE);
+  const rawLink = typeof body.link === 'string' ? body.link.trim().slice(0, 500) : '';
+  const rawMedia = typeof body.media === 'string' ? body.media : '';
+  if (!rawLink === !rawMedia) return fail(res, 'Send either a link or one image or video', 422);
+  const requestId = typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId) ? body.requestId : `srv-${new Types.ObjectId().toString()}`;
+  const lang = guessLanguage(note);
+  const t = identifyStrings(lang);
+
+  let source: IdentifySource;
+  let attachments: { mimeType: string; data: string }[] = [];
+  let ref: ReturnType<typeof parseInstagramUrl> = null;
+  if (rawMedia) {
+    const m = MEDIA_RE.exec(rawMedia);
+    if (!m) return fail(res, 'That file type is not supported. Use a JPEG, PNG, WebP or HEIC image, or an MP4, MOV or WebM video.', 415);
+    const bytes = Math.floor((m[2].length * 3) / 4);
+    source = m[1].startsWith('video/') ? 'video' : 'image';
+    if (bytes > (source === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) {
+      return fail(res, source === 'video' ? 'That video is too large. Send a clip under 15 MB (about 30 seconds).' : 'That image is too large. Send one under 6 MB.', 413);
+    }
+    attachments = [{ mimeType: m[1], data: m[2] }];
+  } else {
+    source = 'link';
+    ref = parseInstagramUrl(rawLink);
+  }
+  if (!supportsVision) return fail(res, 'Identifying clips is not available on this server.', 503);
+
+  const t0 = Date.now();
+  const stage: Record<string, number | string> = { source };
+  try {
+    const user = await User.findById(userId).select('aiConversationId').lean();
+    if (!user) return fail(res, 'User not found', 404);
+    const conversationId = user.aiConversationId ?? null;
+    const question = questionLabel(source, note, ref ? ref.url : rawLink.slice(0, 120));
+
+    const turns = await prepareTurns(userId, conversationId, requestId, question);
+    if (turns.state === 'done' || turns.state === 'pending') {
+      return ok(res, { message: turns.answer.toJSON(), userMessage: turns.asked.toJSON(), pending: turns.state === 'pending' });
+    }
+    const answerId = String(turns.answer._id);
+    const finish = async (content: string, media: AdvisorMedia[]) => {
+      const row = await AIChatMessage.findByIdAndUpdate(
+        answerId,
+        { $set: { content, media, suggestions: [], status: 'complete', error: null, fallback: false } },
+        { new: true },
+      );
+      return row!.toJSON();
+    };
+
+    /* A link is read first: if it cannot be, nothing is charged and no model runs. */
+    let linkPreview: { title: string; caption: string; hasImage: boolean } | undefined;
+    if (source === 'link') {
+      if (!ref) {
+        stage.link = 'not-instagram';
+        console.log(`ai req=${short(answerId)} route=identify ${fmt(stage)} outcome=link-refused`);
+        return ok(res, { message: await finish(t.notInstagram, []), userMessage: turns.asked.toJSON(), linkStatus: 'unsupported' });
+      }
+      const tl = Date.now();
+      const preview = await fetchInstagramPreview(ref);
+      stage.linkMs = Date.now() - tl;
+      if (preview.status !== 'ok') {
+        stage.link = preview.reason;
+        console.log(`ai req=${short(answerId)} route=identify ${fmt(stage)} outcome=link-unavailable`);
+        return ok(res, { message: await finish(t.restricted, []), userMessage: turns.asked.toJSON(), linkStatus: 'unavailable' });
+      }
+      const image = preview.imageUrl ? await fetchPreviewImage(preview.imageUrl) : null;
+      if (image) attachments = [image];
+      linkPreview = { title: preview.title, caption: preview.caption, hasImage: !!image };
+      stage.link = image ? 'preview+thumb' : 'preview';
+    }
+
+    const quota = await consumeQuota(userId);
+    if (!quota.allowed) {
+      await AIChatMessage.findByIdAndUpdate(answerId, { $set: { status: 'failed', error: { code: 'limit', message: 'Daily limit reached' } } });
+      return fail(res, `That's your ${env.aiFreeDailyMessages} advisor messages for today — the count resets tomorrow.`, 429);
+    }
+    consumed = true;
+
+    try {
+      const tg = Date.now();
+      const { answer, model, firstTextMs } = await identifyMedia({ source, note, attachments, linkPreview, onModel: (m) => (stage.model = m) });
+      stage.first = firstTextMs ?? -1;
+      stage.gen = Date.now() - tg;
+      stage.model = model;
+
+      const tv = Date.now();
+      const verified = await verifyCandidates(answer.candidates);
+      stage.verify = Date.now() - tv;
+      stage.cands = `${verified.filter((v) => v.match).length}/${verified.length}`;
+
+      const lines: string[] = [answer.reply || (verified.length ? '' : t.none)].filter(Boolean);
+      const media: AdvisorMedia[] = [];
+      for (const { candidate: c, match } of verified) {
+        const level = t.level[c.confidence];
+        const scene = c.scene ? ` ${t.scene}: ${c.scene}.` : '';
+        if (match) {
+          lines.push(`• [[${match.title}|${match.type}|${match.id}]]${match.year ? ` (${match.year})` : ''} — ${level}: ${c.evidence}${scene}`);
+          if (match.posterUrl && media.length < MAX_ADVISOR_MEDIA) {
+            media.push({
+              contentId: match.id,
+              contentType: match.type,
+              title: match.title,
+              url: match.posterUrl,
+              kind: 'poster',
+              aspect: POSTER_ASPECT,
+              year: match.year ?? null,
+              runtimeMinutes: null,
+              reason: `${level} · ${c.evidence}`.slice(0, 240),
+            } as AdvisorMedia);
+          }
+        } else {
+          lines.push(`• ${c.title}${c.year ? ` (${c.year})` : ''} — ${t.unverified}.`);
+        }
+      }
+      const confident = verified.some((v) => v.match && v.candidate.confidence === 'high');
+      if (answer.needMore) lines.push(answer.needMore);
+      else if (!confident) lines.push(t.more);
+
+      const row = await finish(lines.join('\n\n'), media);
+      stage.total = Date.now() - t0;
+      console.log(`ai req=${short(answerId)} route=identify ${fmt(stage)} outcome=ok`);
+      return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, linkStatus: source === 'link' ? 'preview' : undefined, model });
+    } catch (err) {
+      await refundQuota(userId).catch(() => {});
+      consumed = false;
+      const info = categorise(err);
+      stage.total = Date.now() - t0;
+      console.warn(`ai req=${short(answerId)} route=identify ${fmt(stage)} outcome=${info.code}`);
+      if (info.code === 'error') console.error('ai identify error:', err instanceof Error ? err.message : err);
+      await AIChatMessage.findByIdAndUpdate(answerId, { $set: { status: 'failed', content: '', error: { code: info.code, message: info.message } } });
+      const status = info.code === 'blocked' ? 422 : info.code === 'timeout' ? 504 : info.code === 'error' ? 502 : 503;
+      return fail(res, info.code === 'blocked' ? `AI_BLOCKED: ${info.message}` : info.message, status);
+    }
+  } catch (err) {
+    if (consumed) await refundQuota(userId).catch(() => {});
+    console.error('ai identify error:', err instanceof Error ? err.message : err);
+    return fail(res, 'The advisor could not look at that just now. Try again.', 502);
   }
 }
 

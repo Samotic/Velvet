@@ -924,8 +924,13 @@ resolves to Gemini rather than silently falling back to the retired provider.
 - **Model is pinned, never a `-latest` alias** (`GEMINI_MODEL`, default
   `gemini-3.6-flash`). An alias moves the model under a running deployment and
   the first sign is changed answers.
-- **A second pinned model catches a spent quota** (`GEMINI_FALLBACK_MODEL`,
-  default `gemini-3.6-flash`). The free tier's requests-per-day quota is **per
+- **More pinned models catch a spent quota or a stalled model**
+  (`GEMINI_FALLBACK_MODEL`, a comma-separated list of exact ids, default
+  `gemini-3.5-flash-lite,gemini-3.1-flash-lite`). The default used to be the
+  pinned model itself, so production had **no** fallback: in December 2026
+  `gemini-3.6-flash` gave no first word within 45s on direct calls while both
+  lite models started in under 1.1s on the same key, and every advisor answer
+  sat out the 40s deadline as "busy". The free tier's requests-per-day quota is **per
   model** — 20 on the key this ran on — so a key that has answered twenty
   questions on the pinned model is a *dead advisor for the rest of the day*,
   which is exactly how it was found: every `/api/ai/chat` returning the
@@ -978,14 +983,39 @@ resolves to Gemini rather than silently falling back to the retired provider.
   no longer depends on that being right:
 - **Every Gemini answer is a hedged request** (`hedged()` in `gemini.ts`, used
   by the stream, the JSON route and transcription). If the first model has not
-  started within `HEDGE_AFTER_MS` (6s) the next is asked *as well*, without
+  started within `HEDGE_AFTER_MS` (3.5s) the next is asked *as well*, without
   cancelling the first; whichever starts first is kept and the other aborted.
   At most two calls in flight, one attempt per model, one extra round when
   every model says "busy" (never for quota), all inside `TOTAL_MS` (40s). A
   model that needed the hedge goes to the back of the line for 30 min — only
   one that needed it: demoting the fast model for a merely sluggish start hands
   the next question to a slower one. An empty answer (a silent clip) and a
-  refusal are final; nothing waits on the other model after them.
+  refusal are final; nothing waits on the other model after them. A broken
+  stream or a 5xx moves on to the next model; a 4xx does not (it would fail
+  the same way on any model).
+- **Ids in `[[Title|type|id]]` are the server's alone.** `stripMarkerIds`
+  removes them from replayed history and from every reply before linking:
+  replayed resolved markers taught the model to write `[[Fleabag|tv|407889]]`,
+  an id nothing had verified.
+- **"What is this from?" — `POST /api/ai/identify`.** An image, a short video
+  (≤15 MB, ≤60s; the route alone takes a 22 MB JSON body) or an Instagram
+  post/reel link, plus an optional note. One model call, schema-constrained
+  JSON (`lib/ai/identify.ts`), sent **one-shot, not streamed** — Gemini's
+  streamed JSON broke part-way ("Incomplete JSON segment") repeatedly. Every
+  candidate is looked up (`services/mediaIdentify.ts`: TMDB for films and
+  series, IGDB for games, title must match and the year be within one) and
+  only a match becomes a card or a link; the rest are named as unverified.
+  The upload is never stored — the user turn is a label ("🖼 Screenshot — …"),
+  so Retry after a reload asks for the file again.
+- **A link is a caption and a thumbnail, never the video.** Instagram serves a
+  public post's Open Graph tags (title, caption, a 640px image) to a
+  link-preview crawler and nothing for a private, removed or made-up one, and
+  never the video without a login. The prompt says exactly what the model was
+  given, so it cannot claim to have watched a clip. An unreadable link calls
+  no model and costs nothing. Fetching it is an SSRF surface: only Instagram
+  post/reel URLs, rebuilt from the shortcode, redirects followed by hand and
+  only to Instagram, the thumbnail only from `*.cdninstagram.com` /
+  `*.fbcdn.net`, every read size- and time-capped.
 - **A question is a `requestId`, stored before it is answered.** The client
   makes the id; the server writes the question and a `pending` answer at once,
   so a reload, a second device or a dropped connection finds the turn and the

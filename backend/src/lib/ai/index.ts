@@ -1,9 +1,10 @@
 import { env } from '../../config/env';
 
-import { buildSystemPrompt, type AdvisorTurn, type TasteProfile } from './advisor';
+import { buildSystemPrompt, stripMarkerIds, type AdvisorTurn, type TasteProfile } from './advisor';
 import { anthropicProvider } from './anthropic';
 import { geminiProvider } from './gemini';
-import { AIError, type AIProvider } from './provider';
+import { AIError, AiTimeoutError, type AIProvider } from './provider';
+import { IDENTIFY_SCHEMA, identifyPrompt, parseIdentifyAnswer, type IdentifyAnswer, type IdentifySource } from './identify';
 
 /**
  * The only module the rest of the server imports for anything AI.
@@ -87,7 +88,7 @@ export async function askAdvisorStream(opts: {
 }): Promise<{ text: string; model: string; firstTextMs: number | null }> {
   const history = opts.history.slice(-HISTORY_CAP.turns).map((t) => ({
     role: t.role,
-    content: t.content.length > HISTORY_CAP.chars ? `${t.content.slice(0, HISTORY_CAP.chars)}…` : t.content,
+    content: stripMarkerIds(t.content.length > HISTORY_CAP.chars ? `${t.content.slice(0, HISTORY_CAP.chars)}…` : t.content),
   }));
   const system = [buildSystemPrompt(opts.profile, opts.filmContext, opts.timeZone), opts.grounding]
     .filter(Boolean)
@@ -96,12 +97,12 @@ export async function askAdvisorStream(opts: {
 
   if (provider.chatStream) {
     const r = await provider.chatStream(messages, { system, onDelta: opts.onDelta, onModel: opts.onModel });
-    return { text: r.text, model: r.model, firstTextMs: r.firstTextMs };
+    return { text: stripMarkerIds(r.text), model: r.model, firstTextMs: r.firstTextMs };
   }
   const started = Date.now();
   const r = await provider.chat(messages, { system });
   opts.onDelta?.(r.text);
-  return { text: r.text, model: r.model, firstTextMs: Date.now() - started };
+  return { text: stripMarkerIds(r.text), model: r.model, firstTextMs: Date.now() - started };
 }
 
 export async function transcribe(audio: { data: string; mimeType: string }): Promise<string> {
@@ -131,3 +132,47 @@ export {
   type ChatOptions,
   type ChatResult,
 } from './provider';
+
+/** Whether the live provider can look at images and video (Gemini can; the retained Anthropic path is not wired for it). */
+export const supportsVision = provider.name === 'gemini' && typeof provider.chatStream === 'function';
+
+/**
+ * Asks the model which film, series or game a picture, clip or link preview
+ * comes from. One call, schema-constrained JSON, hedged across models like a
+ * chat answer. The candidates are claims: the caller verifies every one.
+ */
+export async function identifyMedia(opts: {
+  source: IdentifySource;
+  note: string;
+  attachments: { mimeType: string; data: string }[];
+  linkPreview?: { title: string; caption: string; hasImage: boolean };
+  onModel?: (model: string) => void;
+}): Promise<{ answer: IdentifyAnswer; model: string; firstTextMs: number | null }> {
+  if (!supportsVision || !provider.chatStream) throw new AIError(`${provider.name} cannot look at images`);
+  const messages = [{ role: 'user' as const, content: identifyPrompt(opts.source, opts.note, opts.linkPreview), attachments: opts.attachments }];
+  const options = {
+    json: true,
+    schema: IDENTIFY_SCHEMA as unknown as Record<string, unknown>,
+    temperature: 0.2,
+    maxOutputTokens: 900,
+    oneShot: true,
+    // The whole answer must arrive before the next model is asked: a picture
+    // takes 1.5-4s on a healthy lite model, a clip longer.
+    hedgeAfterMs: opts.source === 'video' ? 9_000 : 4_500,
+    onModel: opts.onModel,
+  };
+  let r;
+  try {
+    r = await provider.chatStream(messages, options);
+  } catch (err) {
+    // The SDK can break a stream part-way ("Incomplete JSON segment at the
+    // end"), seen here with a second model racing the first. Nothing of this
+    // answer has been shown yet, so it is asked once more; a refusal, a bad
+    // request, a timeout or a spent quota is not.
+    const transient = err instanceof AIError && err.status === undefined && !(err instanceof AiTimeoutError);
+    if (!transient) throw err;
+    console.warn(`ai identify: stream broke (${err.message.slice(0, 60)}); asking once more`);
+    r = await provider.chatStream(messages, options);
+  }
+  return { answer: parseIdentifyAnswer(r.text), model: r.model, firstTextMs: r.firstTextMs };
+}
