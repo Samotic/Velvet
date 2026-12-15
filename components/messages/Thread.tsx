@@ -362,6 +362,17 @@ export function Thread({ userId }: { userId: string }) {
         if (!prev) return prev;
         // The socket echoes our own sends back — don't double-render them.
         if (prev.some((x) => x.id === m.id)) return prev;
+        /**
+         * The echo can beat the send's own response (it does over a real
+         * network, never on localhost). Matched by clientId, it takes the
+         * place of the bubble still saying "Sending…" rather than landing
+         * after the messages queued behind it; deliver() then finds the id
+         * already present and only drops the temporary row, which is gone.
+         */
+        if (m.clientId) {
+          const at = prev.findIndex((x) => x.clientId === m.clientId && x.id !== m.id);
+          if (at !== -1) return prev.map((x, i) => (i === at ? m : x));
+        }
         return [...prev, m];
       });
       setTheyType(false);
