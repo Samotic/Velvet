@@ -69,7 +69,7 @@ function MessageRow({
   otherPhoto,
   otherHref,
   collapsing,
-  seen,
+  status,
   onOpenMenu,
 }: {
   m: ThreadMessage;
@@ -81,7 +81,8 @@ function MessageRow({
   otherHref: string | undefined;
   collapsing: boolean;
   /** Renders the read receipt under this bubble. At most one per thread. */
-  seen: boolean;
+  /** "Sending…", "Sent" or "Seen" under my latest message, else null. */
+  status: string | null;
   onOpenMenu: (m: ThreadMessage, at: { x: number; y: number }) => void;
 }) {
   const time = clockTime(m.createdAt);
@@ -259,7 +260,11 @@ function MessageRow({
         there is nothing here at all, not a dimmed version — a greyed-out
         indicator would still disclose that the other person opted out.
       */}
-      {seen && <span className="bubble-seen">Seen</span>}
+      {status && (
+        <span className={`bubble-seen${status === 'Sending…' ? ' pending' : ''}`} aria-live="polite">
+          {status}
+        </span>
+      )}
     </div>
   );
 }
@@ -270,7 +275,7 @@ export function MessageGroup({
   otherPhoto,
   otherHref,
   collapsing,
-  receiptFor,
+  status,
   onRetry,
   onOpenMenu,
 }: {
@@ -280,8 +285,8 @@ export function MessageGroup({
   otherHref: string | undefined;
   /** Ids mid-collapse after a delete-for-me, still rendered while they animate. */
   collapsing: ReadonlySet<string>;
-  /** The one message id that carries the "Seen" mark, or null. See Thread. */
-  receiptFor: string | null;
+  /** My latest message and its delivery line ("Sending…" / "Sent" / "Seen"). See Thread. */
+  status: { id: string; label: string } | null;
   /** Re-sends a message whose first attempt failed. */
   onRetry: (m: ThreadMessage) => void;
   onOpenMenu: (m: ThreadMessage, at: { x: number; y: number }) => void;
@@ -313,7 +318,7 @@ export function MessageGroup({
             otherPhoto={otherPhoto}
             otherHref={otherHref}
             collapsing={collapsing.has(m.id)}
-            seen={receiptFor === m.id}
+            status={status?.id === m.id ? status.label : null}
             onOpenMenu={onOpenMenu}
           />
         ))}

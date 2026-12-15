@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { useUnread } from '@/lib/v2/unread';
+
 import { useAuth } from './auth/AuthProvider';
 import { isActive, MOBILE_NAV } from './navItems';
 
@@ -19,6 +21,7 @@ const HIDDEN_ON = ['/signin', '/signup', '/onboarding'];
 export function BottomNav() {
   const pathname = usePathname();
   const { user } = useAuth();
+  const unread = useUnread(user?.id).total;
 
   if (HIDDEN_ON.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return null;
   // An open conversation is its own screen on a phone, with a Back action in
@@ -37,6 +40,11 @@ export function BottomNav() {
           >
             {Icon && <Icon />}
             {label}
+            {href === '/messages' && unread > 0 && (
+              <span className="v2-badge nav-badge" aria-label={`${unread} unread ${unread === 1 ? 'message' : 'messages'}`}>
+                {unread > 99 ? '99+' : unread}
+              </span>
+            )}
           </Link>
         );
       })}

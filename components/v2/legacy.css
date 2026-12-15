@@ -590,3 +590,203 @@ html[data-theme='dark'] body:has(.v2-theme) .toast i {
 .v2-theme .clip-note.is-error {
   color: var(--v2-danger);
 }
+
+/* --- messaging: unread, mute, presence, alerts -------------------------------
+   Inside the thread and inbox the chat tokens apply, so the counts use
+   --chat-text rather than the red: on that screen the accent stays on outgoing
+   bubbles and the send button only. */
+.v2-theme .conv-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-radius: var(--v2-radius-pill);
+  background: var(--chat-text);
+  color: var(--chat-bg);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+.v2-theme .conv-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.v2-theme .conv-muted,
+.v2-theme .thread-muted {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--chat-text-muted);
+}
+.v2-theme .thread-muted {
+  width: 16px;
+  height: 16px;
+}
+.v2-theme .thread-presence {
+  display: block;
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--chat-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-theme .bubble-seen.pending {
+  font-style: italic;
+}
+
+/* The bottom bar's Chats count, tucked against the icon. */
+.v2-theme .nav-item .nav-badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 4px);
+}
+
+/* Last seen: three choices, one selected, shown by the ring, the fill and
+   aria-checked — not by colour alone. */
+.v2-theme .v2-choice-list {
+  display: grid;
+  margin-top: 8px;
+}
+.v2-theme .v2-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--v2-line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.v2-theme .v2-choice:first-child {
+  border-top: 0;
+}
+.v2-theme .v2-choice .settings-toggle-label,
+.v2-theme .v2-choice .settings-toggle-help {
+  display: block;
+}
+.v2-theme .v2-choice .settings-toggle-help {
+  margin-top: 2px;
+}
+.v2-theme .v2-choice-dot {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 2px solid var(--v2-line-strong);
+}
+.v2-theme .v2-choice[aria-checked='true'] .v2-choice-dot {
+  border-color: var(--v2-accent);
+  background: radial-gradient(circle, var(--v2-accent) 0 42%, transparent 46%);
+}
+.v2-theme .v2-choice[aria-checked='true'] .settings-toggle-label {
+  color: var(--v2-display);
+}
+.v2-theme .v2-choice:focus-visible {
+  outline: 2px solid var(--v2-focus);
+  outline-offset: 2px;
+}
+
+/* The in-app message pop-up: bottom right on desktop, under the header on
+   phones so it never sits on the composer or the bottom bar. */
+.v2-theme .v2-msg-alerts {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+}
+.v2-theme .v2-msg-alert {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--v2-line);
+  border-radius: 6px;
+  background: var(--v2-surface);
+  box-shadow: var(--v2-shadow-pop);
+  animation: v2AlertIn 0.22s ease both;
+}
+.v2-theme .v2-msg-alert-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px 4px 10px 14px;
+  color: var(--v2-ink);
+  text-decoration: none;
+  border-radius: 6px;
+}
+.v2-theme .v2-msg-alert-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.v2-theme .v2-msg-alert-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-display);
+}
+.v2-theme .v2-msg-alert-text {
+  font-size: 13.5px;
+  color: var(--v2-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-theme .v2-msg-alert-close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--v2-muted);
+  cursor: pointer;
+}
+.v2-theme .v2-msg-alert-close svg {
+  width: 16px;
+  height: 16px;
+}
+.v2-theme .v2-msg-alert-close:hover {
+  background: var(--v2-hover-wash);
+}
+.v2-theme .v2-msg-alert-link:focus-visible,
+.v2-theme .v2-msg-alert-close:focus-visible {
+  outline: 2px solid var(--v2-focus);
+  outline-offset: -2px;
+}
+@keyframes v2AlertIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (max-width: 899px) {
+  .v2-theme .v2-msg-alerts {
+    top: calc(var(--nav-h, 60px) + 8px);
+    bottom: auto;
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-theme .v2-msg-alert {
+    animation: none;
+  }
+}

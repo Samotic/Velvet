@@ -12,6 +12,8 @@ import { api } from '@/lib/api';
 import { onNotificationsChange } from '@/lib/notifications';
 import { onSocket } from '@/lib/socket';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
+import { forgetPushOnSignOut } from '@/lib/v2/push';
+import { useUnread } from '@/lib/v2/unread';
 
 const isAt = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
@@ -43,7 +45,9 @@ export function V2Nav() {
   const pathname = usePathname();
   const { user, isAuthenticated, logout } = useAuth();
 
-  const [unreadMsgs, setUnreadMsgs] = useState(0);
+  // Unread messages come from the shared store (lib/v2/unread.ts), the same
+  // numbers the inbox rows and the bottom bar show.
+  const unreadMsgs = useUnread(user?.id).total;
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const theme = useTheme();
@@ -56,12 +60,8 @@ export function V2Nav() {
   const loadCounts = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      const [n, m] = await Promise.all([
-        api.get<{ unread: number }>('/api/notifications?limit=1'),
-        api.get<{ unread: number }>('/api/messages/unread-count'),
-      ]);
+      const n = await api.get<{ unread: number }>('/api/notifications?limit=1');
       setUnreadNotifs(n.unread);
-      setUnreadMsgs(m.unread);
     } catch {
       // A quiet nav beats an error banner for a background count.
     }
@@ -74,19 +74,14 @@ export function V2Nav() {
   useEffect(() => {
     if (!isAuthenticated) return;
     const offNotif = onSocket('notification:new', () => setUnreadNotifs((n) => n + 1));
-    const offMsg = onSocket('message:new', () => {
-      if (!pathname.startsWith('/messages')) setUnreadMsgs((n) => n + 1);
-    });
     const offChange = onNotificationsChange(() => void loadCounts());
     return () => {
       offNotif();
-      offMsg();
       offChange();
     };
-  }, [isAuthenticated, pathname, loadCounts]);
+  }, [isAuthenticated, loadCounts]);
 
   useEffect(() => {
-    if (pathname.startsWith('/messages')) setUnreadMsgs(0);
     setMenuOpen(false);
   }, [pathname]);
 
@@ -123,7 +118,7 @@ export function V2Nav() {
             <Link key={s.href} href={s.href} className="v2-nav-link" aria-current={current(s.href)}>
               {s.label}
               {s.href === '/messages' && unreadMsgs > 0 && (
-                <span className="v2-badge" aria-label={`${unreadMsgs} unread`}>
+                <span className="v2-badge" aria-label={`${unreadMsgs} unread ${unreadMsgs === 1 ? 'message' : 'messages'}`}>
                   {unreadMsgs > 99 ? '99+' : unreadMsgs}
                 </span>
               )}
@@ -203,7 +198,7 @@ export function V2Nav() {
                   </div>
                 </div>
                 <hr />
-                <button type="button" role="menuitem" onClick={() => void logout()}>
+                <button type="button" role="menuitem" onClick={() => void forgetPushOnSignOut().then(logout)}>
                   <Logout /> Sign out
                 </button>
               </div>

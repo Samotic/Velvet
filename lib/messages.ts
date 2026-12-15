@@ -78,6 +78,56 @@ export interface ThreadPayload {
   clearRequest: PendingClear | null;
   /** When both people last agreed to clear this thread. Drives the notice. */
   clearedAt: string | null;
+  /** I blocked them. A block the other way is never disclosed (reads false). */
+  blockedByMe?: boolean;
+  /** I muted alerts for this conversation. */
+  muted?: boolean;
+  /** Whether a conversation exists yet, i.e. whether there is anything to mute. */
+  hasConversation?: boolean;
+  /** Their activity after their "Last seen" setting; null shows nothing. */
+  presence?: Presence;
+}
+
+/** Mirrors backend/src/services/presence.ts. */
+export type Presence =
+  | { kind: 'online' }
+  | { kind: 'lastSeen'; at: string }
+  | { kind: 'recently'; label: string }
+  | null;
+
+/**
+ * The one-line label for a message, as the inbox and the pop-up show it.
+ * Mirrors `previewFor` in backend/src/services/conversationPreview.ts.
+ */
+export function previewLabel(kind: string | undefined, text: string | undefined): string {
+  if (kind === 'image') return '📷 Photo';
+  if (kind === 'audio') return '🎙 Voice message';
+  return text ?? '';
+}
+
+/** `{ total, byUser }`, keyed by the other person's id. */
+export interface UnreadSummary {
+  total: number;
+  byUser: Record<string, number>;
+}
+
+export function getUnreadSummary(signal?: AbortSignal): Promise<UnreadSummary> {
+  return api.get<UnreadSummary>('/api/messages/unread', { signal });
+}
+
+/** Mutes or unmutes alerts for one conversation, for me only. */
+export function setConversationMuted(userId: string, muted: boolean): Promise<boolean> {
+  const path = `/api/messages/${userId}/mute`;
+  return (muted ? api.post<{ muted: boolean }>(path) : api.del<{ muted: boolean }>(path)).then((r) => r.muted);
+}
+
+/**
+ * A fresh id for one outgoing message. Sent on every attempt, so a retry
+ * after a lost response gets the stored copy back instead of a second one.
+ * Matches the server's CLIENT_ID_RE.
+ */
+export function newClientId(prefix = 'tx'): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** A clear-for-both request that is still waiting for an answer. */
@@ -95,9 +145,9 @@ export function getThread(userId: string, signal?: AbortSignal): Promise<ThreadP
   return api.get<ThreadPayload>(`/api/messages/${userId}`, { signal });
 }
 
-export function sendMessage(userId: string, text: string): Promise<DirectMessage> {
+export function sendMessage(userId: string, text: string, clientId?: string): Promise<DirectMessage> {
   return api
-    .post<{ message: DirectMessage }>(`/api/messages/${userId}/send`, { text })
+    .post<{ message: DirectMessage }>(`/api/messages/${userId}/send`, clientId ? { text, clientId } : { text })
     .then((r) => r.message);
 }
 

@@ -120,6 +120,10 @@ export interface ServerEvents {
    * sent to the person who asked. Carries no state: the thread reloads.
    */
   'clear:changed': (payload: { withUserId: string }) => void;
+  /** One of my tabs opened this conversation; every tab drops its unread count. */
+  'conversation:read': (payload: { withUserId: string }) => void;
+  /** I muted or unmuted this conversation, from any tab. */
+  'conversation:muted': (payload: { withUserId: string; muted: boolean }) => void;
   /** The relay identifies the typist by id only — it has no conversation id. */
   'typing:start': (payload: { userId: string }) => void;
   'typing:stop': (payload: { userId: string }) => void;
@@ -155,8 +159,16 @@ export function getSocket(): Socket | null {
       // a polling fallback for networks that block upgrades.
       transports: ['websocket', 'polling'],
       autoConnect: true,
-      reconnectionAttempts: 5,
+      // Keep trying for as long as the tab is open. A cap here (it was 5)
+      // gave up after ~20s, and a phone that lost signal for longer never
+      // received another live message until the page was reloaded.
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
+    });
+    // Back online: try now rather than waiting out the backoff.
+    const s = socket;
+    window.addEventListener('online', () => {
+      if (socket === s && !s.connected) s.connect();
     });
   }
 
@@ -195,6 +207,20 @@ export function onSocket<E extends keyof ServerEvents>(
   s.on(event as string, handler as (...args: unknown[]) => void);
   return () => {
     s.off(event as string, handler as (...args: unknown[]) => void);
+  };
+}
+
+/**
+ * Runs after the connection comes back from a drop — never on the first
+ * connect. Anything sent while the tab was offline was not pushed to it, so a
+ * screen showing messages re-reads what it shows.
+ */
+export function onReconnect(handler: () => void): () => void {
+  const s = getSocket();
+  if (!s) return () => {};
+  s.io.on('reconnect', handler);
+  return () => {
+    s.io.off('reconnect', handler);
   };
 }
 

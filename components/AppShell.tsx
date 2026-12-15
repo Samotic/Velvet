@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 
 import { VerifyBanner } from './auth/VerifyBanner';
 import { BottomNav } from './BottomNav';
+import { MessageAlerts } from './v2/MessageAlerts';
 import { V2Nav } from './v2/V2Nav';
 import { V2Theme } from './v2/V2Theme';
 
@@ -43,6 +44,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
       <BottomNav />
+      <MessageAlerts />
     </V2Theme>
   );
 }

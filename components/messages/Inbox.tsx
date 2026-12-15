@@ -5,12 +5,14 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Avatar } from '@/components/ui/Avatar';
 import { RowsSkeleton } from '@/components/ui/States';
-import { Search as SearchIcon } from '@/components/icons';
+import { useAuth } from '@/components/auth/AuthProvider';
+import { BellOff, Search as SearchIcon } from '@/components/icons';
 import { timeAgo } from '@/lib/format';
 import { applyPreview, sortConversations } from '@/lib/messageEvents';
-import { getConversations } from '@/lib/messages';
+import { getConversations, previewLabel } from '@/lib/messages';
+import { useUnread } from '@/lib/v2/unread';
 import type { Conversation } from '@/lib/contentTypes';
-import { onSocket } from '@/lib/socket';
+import { onReconnect, onSocket } from '@/lib/socket';
 
 /**
  * The conversations column.
@@ -19,6 +21,11 @@ import { onSocket } from '@/lib/socket';
  * stay correct while the user is looking at another thread.
  */
 export function Inbox({ activeUserId }: { activeUserId?: string }) {
+  const { user: me } = useAuth();
+  // Live per-row counts. Until the store's first load lands, each row's own
+  // count from the list stands in.
+  const unread = useUnread(me?.id);
+  const countFor = (c: Conversation) => (unread.ready ? unread.byUser[c.user.id] ?? 0 : c.unread);
   const [items, setItems] = useState<Conversation[] | null>(null);
   const [q, setQ] = useState('');
 
@@ -37,7 +44,52 @@ export function Inbox({ activeUserId }: { activeUserId?: string }) {
     return () => controller.abort();
   }, [load]);
 
-  useEffect(() => onSocket('message:new', () => load()), [load]);
+  /**
+   * A new message moves its row to the top with the new preview, in place.
+   * Reloading the whole list for every message cost a full request (~0.9s on
+   * production) each time. Only a first message, which has no row yet, still
+   * reloads.
+   */
+  useEffect(
+    () =>
+      onSocket('message:new', (raw) => {
+        const m = raw as {
+          conversationId: string;
+          senderId: string;
+          kind?: string;
+          text?: string;
+          createdAt: string;
+        };
+        setItems((prev) => {
+          if (!prev) return prev;
+          if (!prev.some((c) => c.id === m.conversationId)) {
+            load();
+            return prev;
+          }
+          return sortConversations(
+            prev.map((c) =>
+              c.id === m.conversationId
+                ? {
+                    ...c,
+                    lastMessage: previewLabel(m.kind, m.text),
+                    lastMessageAt: m.createdAt,
+                    lastFromMe: m.senderId !== c.user.id,
+                  }
+                : c,
+            ),
+          );
+        });
+      }),
+    [load],
+  );
+
+  useEffect(
+    () =>
+      onSocket('conversation:muted', (p) =>
+        setItems((prev) => prev && prev.map((c) => (c.user.id === p.withUserId ? { ...c, muted: p.muted } : c))),
+      ),
+    [],
+  );
 
   /**
    * Edits and deletes patch the affected row in place rather than refetching.
@@ -79,6 +131,8 @@ export function Inbox({ activeUserId }: { activeUserId?: string }) {
    * so one extra request costs nothing worth saving.
    */
   useEffect(() => onSocket('message:cleared', () => load()), [load]);
+  // Rows that changed while the connection was down were never pushed here.
+  useEffect(() => onReconnect(() => load()), [load]);
 
   const filtered = (items ?? []).filter((c) => {
     const term = q.trim().toLowerCase();
@@ -119,18 +173,24 @@ export function Inbox({ activeUserId }: { activeUserId?: string }) {
             {q ? 'No matches.' : 'No conversations yet.'}
           </div>
         ) : (
-          filtered.map((c) => (
+          filtered.map((c) => {
+            const n = countFor(c);
+            return (
             <Link
               key={c.id}
               href={`/messages/${c.user.id}`}
               className={`conv${c.user.id === activeUserId ? ' active' : ''}${
-                c.unread > 0 ? ' unread' : ''
-              }`}
+                n > 0 ? ' unread' : ''
+              }${c.muted ? ' muted' : ''}`}
+              aria-label={`${c.user.displayName}${n > 0 ? `, ${n} unread` : ''}${c.muted ? ', muted' : ''}`}
             >
               <Avatar src={c.user.profilePhoto} name={c.user.displayName} />
               <div className="conv-body">
                 <div className="conv-top">
-                  <span className="conv-name">{c.user.displayName}</span>
+                  <span className="conv-name">
+                    {c.user.displayName}
+                    {c.muted && <BellOff className="conv-muted" aria-hidden />}
+                  </span>
                   <span className="conv-time">{timeAgo(c.lastMessageAt)}</span>
                 </div>
                 <div className="conv-preview">
@@ -138,9 +198,14 @@ export function Inbox({ activeUserId }: { activeUserId?: string }) {
                   {c.lastMessage || 'Say hello'}
                 </div>
               </div>
-              {c.unread > 0 && <span className="conv-dot" aria-label={`${c.unread} unread`} />}
+              {n > 0 && (
+                <span className="conv-count" aria-hidden>
+                  {n > 99 ? '99+' : n}
+                </span>
+              )}
             </Link>
-          ))
+            );
+          })
         )}
       </div>
     </div>
