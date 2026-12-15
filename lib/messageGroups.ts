@@ -25,6 +25,8 @@ export type SendState = 'sending' | 'failed';
 /** A message plus the local-only delivery state the server knows nothing about. */
 export interface ThreadMessage extends DirectMessage {
   sendState?: SendState;
+  /** The id an unsent text keeps across retries, so the server stores it once. */
+  clientId?: string;
 }
 
 export interface MessageGroup {

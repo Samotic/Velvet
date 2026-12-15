@@ -202,6 +202,8 @@ export interface Conversation {
   /** True when the last message was sent by the signed-in user. */
   lastFromMe: boolean;
   unread: number;
+  /** I muted alerts for this conversation. It still counts as unread. */
+  muted?: boolean;
 }
 
 /** Mirrors `MESSAGE_KINDS` in backend/src/models/Message.ts. */

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -9,6 +9,24 @@ import { useToast } from '@/components/Toast';
 import { Logout } from '@/components/icons';
 import { longDate } from '@/lib/format';
 import { AI_DAILY_MESSAGES } from '@/lib/ai';
+import type { LastSeenVisibility } from '@/lib/authTypes';
+import { disablePush, enablePush, forgetPushOnSignOut, pushState, type PushState } from '@/lib/v2/push';
+
+const LAST_SEEN: { id: LastSeenVisibility; label: string; help: string }[] = [
+  { id: 'exact', label: 'Exact time', help: 'People you message see “Online”, or the date and time you were last on Velvet.' },
+  { id: 'recently', label: 'Recently', help: 'They see a rough idea only, like “Active recently” or “Active this week”. Never “Online”.' },
+  { id: 'hidden', label: 'Hidden', help: 'Nobody sees when you were last on Velvet.' },
+];
+
+/** What the browser-alerts row says under its switch, for each state. */
+const PUSH_HELP: Record<PushState, string> = {
+  on: 'This browser shows an alert for new messages while Velvet is closed.',
+  off: 'Get an alert in this browser for new messages while Velvet is closed. Each browser is set separately.',
+  denied: 'Notifications are blocked for Velvet in this browser. Allow them in the browser’s site settings, then try again.',
+  unavailable: 'Browser alerts aren’t available on Velvet yet.',
+  unsupported: 'This browser doesn’t support alerts while a site is closed.',
+  install: 'On iPhone and iPad, alerts work once Velvet is added to the Home Screen (Share → Add to Home Screen) and opened from there.',
+};
 
 export default function SettingsPage() {
   return (
@@ -72,9 +90,67 @@ function Settings() {
     }
   }
 
+  // Notifications. Mute-all is optimistic like the switches above.
+  const [muteAll, setMuteAll] = useState(user?.muteAllMessages ?? false);
+  const [savingMute, setSavingMute] = useState(false);
+  async function toggleMuteAll() {
+    const next = !muteAll;
+    setMuteAll(next);
+    setSavingMute(true);
+    try {
+      await updateProfile({ muteAllMessages: next });
+    } catch {
+      setMuteAll(!next);
+      toast.bad('Could not change that setting');
+    } finally {
+      setSavingMute(false);
+    }
+  }
+
+  // Browser alerts are per browser, so their state is read from this browser.
+  const [push, setPush] = useState<PushState | null>(null);
+  const [savingPush, setSavingPush] = useState(false);
+  useEffect(() => {
+    void pushState().then(setPush).catch(() => setPush('unavailable'));
+  }, []);
+  async function togglePush() {
+    setSavingPush(true);
+    try {
+      const next = push === 'on' ? await disablePush() : await enablePush();
+      setPush(next);
+      if (next === 'on') toast.ok('Browser alerts are on');
+      else if (next === 'denied') toast.bad('Notifications are blocked for Velvet in this browser');
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : 'Could not change browser alerts');
+      void pushState().then(setPush).catch(() => {});
+    } finally {
+      setSavingPush(false);
+    }
+  }
+  const pushActionable = push === 'on' || push === 'off';
+
+  // Last seen: a choice of three, saved as soon as it is picked.
+  const [lastSeen, setLastSeen] = useState<LastSeenVisibility>(user?.lastSeenVisibility ?? 'recently');
+  const [savingSeen, setSavingSeen] = useState(false);
+  async function chooseLastSeen(next: LastSeenVisibility) {
+    if (next === lastSeen) return;
+    const prev = lastSeen;
+    setLastSeen(next);
+    setSavingSeen(true);
+    try {
+      await updateProfile({ lastSeenVisibility: next });
+    } catch {
+      setLastSeen(prev);
+      toast.bad('Could not change that setting');
+    } finally {
+      setSavingSeen(false);
+    }
+  }
+
   async function signOut() {
     setBusy(true);
     try {
+      await forgetPushOnSignOut();
       await logout();
     } catch {
       toast.bad('Could not sign out');
@@ -152,6 +228,81 @@ function Settings() {
               className={`settings-switch${receipts ? ' on' : ''}`}
               disabled={savingReceipts}
               onClick={() => void toggleReceipts()}
+            >
+              <span className="settings-switch-knob" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section style={{ marginTop: 34 }} aria-labelledby="last-seen-label">
+        <div className="filter-label" id="last-seen-label">
+          Privacy · Last seen
+        </div>
+        <div className="rate-card" style={{ marginTop: 12 }}>
+          <p className="settings-toggle-help" style={{ marginTop: 0 }}>
+            Who you message can see when you were last on Velvet. Velvet only ever sends what you
+            choose here.
+          </p>
+          <div className="v2-choice-list" role="radiogroup" aria-labelledby="last-seen-label">
+            {LAST_SEEN.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={lastSeen === o.id}
+                className="v2-choice"
+                disabled={savingSeen}
+                onClick={() => void chooseLastSeen(o.id)}
+              >
+                <span className="v2-choice-dot" aria-hidden />
+                <span>
+                  <span className="settings-toggle-label">{o.label}</span>
+                  <span className="settings-toggle-help">{o.help}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section style={{ marginTop: 34 }}>
+        <div className="filter-label">Notifications</div>
+        <div className="rate-card" style={{ marginTop: 12 }}>
+          <div className="settings-toggle-row">
+            <div>
+              <div className="settings-toggle-label">Mute all message notifications</div>
+              <p className="settings-toggle-help">
+                {muteAll
+                  ? 'No pop-ups, bell alerts, emails or browser alerts for messages. Messages still arrive and still show as unread.'
+                  : 'You get a pop-up while Velvet is open, and an email or browser alert when it isn’t. You can also mute one conversation from its ⋯ menu.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={muteAll}
+              aria-label="Mute all message notifications"
+              className={`settings-switch${muteAll ? ' on' : ''}`}
+              disabled={savingMute}
+              onClick={() => void toggleMuteAll()}
+            >
+              <span className="settings-switch-knob" />
+            </button>
+          </div>
+          <div className="settings-toggle-row">
+            <div>
+              <div className="settings-toggle-label">Browser alerts</div>
+              <p className="settings-toggle-help">{push ? PUSH_HELP[push] : 'Checking this browser…'}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={push === 'on'}
+              aria-label="Browser alerts"
+              className={`settings-switch${push === 'on' ? ' on' : ''}`}
+              disabled={savingPush || !pushActionable}
+              onClick={() => void togglePush()}
             >
               <span className="settings-switch-knob" />
             </button>

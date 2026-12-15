@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/Toast';
-import { ArrowLeft, MoreHorizontal } from '@/components/icons';
+import { ArrowLeft, BellOff, MoreHorizontal } from '@/components/icons';
 import { Avatar } from '@/components/ui/Avatar';
 import { ApiError, api } from '@/lib/api';
 import type { PublicProfile } from '@/lib/authTypes';
@@ -23,12 +23,18 @@ import {
   editMessage,
   getThread,
   markThreadRead,
+  newClientId,
   requestClearForBoth,
   sendMessage,
   sendPhoto,
   sendVoiceNote,
+  setConversationMuted,
+  type Presence,
 } from '@/lib/messages';
-import { emitSocket, onSocket } from '@/lib/socket';
+import { emitSocket, onReconnect, onSocket } from '@/lib/socket';
+import { blockUser, unblockUser } from '@/lib/users';
+import { presenceText } from '@/lib/v2/presence';
+import { setViewingThread } from '@/lib/v2/unread';
 
 import { Composer, type PendingClip } from './Composer';
 import { MessageGroup } from './MessageGroup';
@@ -82,7 +88,18 @@ export function Thread({ userId }: { userId: string }) {
   const [messages, setMessages] = useState<ThreadMessage[] | null>(null);
   const [other, setOther] = useState<PublicProfile | null>(null);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  /**
+   * Text sends never lock the composer: each message is queued and goes out in
+   * order while the next one is being typed. Kept as a constant for the
+   * composer's prop, which photos and voice notes still drive through `attaching`.
+   */
+  const sending = false;
+  /** One send at a time, in the order typed, so messages land in order. */
+  const sendQueue = useRef<Promise<void>>(Promise.resolve());
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [hasConversation, setHasConversation] = useState(false);
+  const [presence, setPresence] = useState<Presence>(null);
   const [attaching, setAttaching] = useState(false);
   const [theyType, setTheyType] = useState(false);
   const [following, setFollowing] = useState(false);
@@ -177,6 +194,10 @@ export function Thread({ userId }: { userId: string }) {
         setFollowing(user.isFollowing);
         setCanMessage(allowed);
         setReceipts(readReceipts);
+        setBlockedByMe(Boolean(clear.blockedByMe));
+        setMuted(Boolean(clear.muted));
+        setHasConversation(Boolean(clear.hasConversation ?? list.length));
+        setPresence(clear.presence ?? null);
         setClearRequest(clear.clearRequest);
         setClearedAt(clear.clearedAt);
         // Opening the thread is what marks it read.
@@ -221,9 +242,15 @@ export function Thread({ userId }: { userId: string }) {
   const reload = useCallback(() => {
     getThread(userId)
       .then(({ messages: list, canMessage: allowed, readReceipts, ...clear }) => {
-        setMessages(list);
+        // Unsent bubbles are local only; a reload must not drop one the user
+        // is still waiting on or about to retry.
+        setMessages((prev) => [...list, ...(prev ?? []).filter((x) => x.sendState)]);
         setCanMessage(allowed);
         setReceipts(readReceipts);
+        setBlockedByMe(Boolean(clear.blockedByMe));
+        setMuted(Boolean(clear.muted));
+        setHasConversation(Boolean(clear.hasConversation ?? list.length));
+        setPresence(clear.presence ?? null);
         setClearRequest(clear.clearRequest);
         setClearedAt(clear.clearedAt);
       })
@@ -285,6 +312,43 @@ export function Thread({ userId }: { userId: string }) {
       timers.clear();
     };
   }, []);
+
+  /**
+   * While this thread is on screen, the unread store does not count its
+   * incoming messages (they are read as they land). Coming back to the tab
+   * refreshes presence and anything missed while it was hidden.
+   */
+  useEffect(() => {
+    const mark = () => setViewingThread(document.visibilityState === 'visible' ? userId : null);
+    mark();
+    const onVisible = () => {
+      mark();
+      if (document.visibilityState === 'visible') {
+        reload();
+        void markThreadRead(userId).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    // A dropped connection missed whatever arrived meanwhile.
+    const offReconnect = onReconnect(() => {
+      reload();
+      if (document.visibilityState === 'visible') void markThreadRead(userId).catch(() => {});
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      offReconnect();
+      setViewingThread(null);
+    };
+  }, [userId, reload]);
+
+  // Muting from another tab.
+  useEffect(
+    () =>
+      onSocket('conversation:muted', (p) => {
+        if (p.withUserId === userId) setMuted(p.muted);
+      }),
+    [userId],
+  );
 
   /* --- realtime --------------------------------------------------------- */
 
@@ -687,9 +751,12 @@ export function Thread({ userId }: { userId: string }) {
    * did not land.
    */
   const deliver = useCallback(
-    async (text: string, tempId: string) => {
+    async (text: string, tempId: string, clientId: string) => {
       try {
-        const saved = await sendMessage(userId, text);
+        // The same clientId on every attempt: a retry after a lost response
+        // gets the stored message back, never a second copy.
+        const saved = await sendMessage(userId, text, clientId);
+        setHasConversation(true);
         setMessages((prev) =>
           (prev ?? []).some((x) => x.id === saved.id)
             ? (prev ?? []).filter((x) => x.id !== tempId)
@@ -733,7 +800,6 @@ export function Thread({ userId }: { userId: string }) {
     }
 
     setDraft('');
-    setSending(true);
     stick.current = true;
 
     if (typingSent.current) {
@@ -742,6 +808,7 @@ export function Thread({ userId }: { userId: string }) {
     }
 
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const clientId = newClientId();
     setMessages((prev) => [
       ...(prev ?? []),
       {
@@ -766,11 +833,13 @@ export function Thread({ userId }: { userId: string }) {
         deletedBy: null,
         createdAt: new Date().toISOString(),
         sendState: 'sending',
+        clientId,
       },
     ]);
 
-    await deliver(text, tempId);
-    setSending(false);
+    // Queued, not awaited: the composer is free for the next message at once,
+    // and the queue keeps them in the order they were typed.
+    sendQueue.current = sendQueue.current.then(() => deliver(text, tempId, clientId));
   }
 
   /** Re-sends a failed bubble in place, reusing its slot rather than adding one. */
@@ -779,7 +848,8 @@ export function Thread({ userId }: { userId: string }) {
       setMessages((prev) =>
         (prev ?? []).map((x) => (x.id === m.id ? { ...x, sendState: 'sending' as const } : x)),
       );
-      void deliver(m.text, m.id);
+      const clientId = m.clientId ?? newClientId();
+      sendQueue.current = sendQueue.current.then(() => deliver(m.text, m.id, clientId));
     },
     [deliver],
   );
@@ -898,15 +968,59 @@ export function Thread({ userId }: { userId: string }) {
    * been seen, and marking one "Seen" reads as a claim about something that is
    * no longer there.
    */
-  const receiptFor = useMemo(() => {
-    if (!receipts || !messages?.length || !me?.id) return null;
+  const status = useMemo(() => {
+    if (!messages?.length || !me?.id) return null;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const m = messages[i];
-      if (m.senderId !== me.id || m.sendState || m.deletedForEveryone) continue;
-      return m.read ? m.id : null;
+      if (m.senderId !== me.id || m.deletedForEveryone) continue;
+      // Sending → Sent (the server has it) → Seen (only with receipts on for
+      // both). A failed send says so under its group, with Retry.
+      if (m.sendState === 'sending') return { id: m.id, label: 'Sending…' };
+      if (m.sendState === 'failed') return null;
+      return { id: m.id, label: receipts && m.read ? 'Seen' : 'Sent' };
     }
     return null;
   }, [receipts, messages, me?.id]);
+
+  const presenceLine = blockedByMe ? null : presenceText(presence);
+
+  async function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    setThreadMenu(null);
+    try {
+      await setConversationMuted(userId, next);
+      toast.ok(next ? 'Conversation muted' : 'Conversation unmuted');
+    } catch (err) {
+      setMuted(!next);
+      toast.bad(err instanceof Error ? err.message : 'Could not change that setting');
+    }
+  }
+
+  async function block() {
+    setThreadMenu(null);
+    try {
+      await blockUser(userId);
+      setBlockedByMe(true);
+      setCanMessage(false);
+      setFollowing(false);
+      toast.ok(`${other?.displayName ?? 'They'} can no longer message you`);
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : 'Could not block');
+    }
+  }
+
+  async function unblock() {
+    setThreadMenu(null);
+    try {
+      await unblockUser(userId);
+      setBlockedByMe(false);
+      toast.ok(`Unblocked ${other?.displayName ?? 'them'}`);
+      reload();
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : 'Could not unblock');
+    }
+  }
 
   return (
     <div className="msg-thread">
@@ -924,14 +1038,15 @@ export function Thread({ userId }: { userId: string }) {
             {other?.displayName ?? 'Conversation'}
           </Link>
           {/*
-            Presence would go here. Velvet tracks none — no lastSeen on the user
-            model, nothing in the socket layer — so this line renders nothing
-            rather than a follower count, which is not a fact about a
-            conversation, or a placeholder pretending to be status.
+            Presence, after their "Last seen" setting (applied by the server).
+            Nothing at all when they chose Hidden, or across a block.
           */}
+          {presenceLine && <span className="thread-presence">{presenceLine}</span>}
         </div>
 
-        {other && !other.isMe && (
+        {muted && <BellOff className="thread-muted" aria-label="Muted" />}
+
+        {other && !other.isMe && !blockedByMe && (
           <button
             type="button"
             className={`btn-ghost${following ? ' on' : ''}`}
@@ -1072,7 +1187,7 @@ export function Thread({ userId }: { userId: string }) {
                  * final bubble. One indicator, at the bottom, the way every
                  * messenger does it.
                  */
-                receiptFor={receiptFor}
+                status={status}
                 onRetry={retry}
                 onOpenMenu={(m, at) => setMenu({ m, at })}
               />
@@ -1097,8 +1212,9 @@ export function Thread({ userId }: { userId: string }) {
         <div className="chat-composer">
           <div className="chat-composer-inner">
             <p className="chat-locked">
-              You and {other?.displayName ?? 'this person'} need to follow each other before you
-              can message.
+              {blockedByMe
+                ? `You blocked ${other?.displayName ?? 'this person'}. Unblock them from the ⋯ menu to message again.`
+                : `You and ${other?.displayName ?? 'this person'} need to follow each other before you can message.`}
             </p>
           </div>
         </div>
@@ -1143,6 +1259,13 @@ export function Thread({ userId }: { userId: string }) {
           initialStage={threadMenu.stage}
           busy={clearing}
           canAskBoth={!clearRequest && !loadError && messages !== null}
+          canMute={hasConversation && !loadError}
+          muted={muted}
+          canBlock={Boolean(other && !other.isMe) && !loadError}
+          blockedByMe={blockedByMe}
+          onToggleMute={() => void toggleMute()}
+          onBlock={() => void block()}
+          onUnblock={() => void unblock()}
           onClear={(scope) => void clearAll(scope)}
           onAskBoth={() => void askClearForBoth()}
           onAcceptBoth={() => void acceptClear()}

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { Trash } from '@/components/icons';
+import { Bell, BellOff, Trash } from '@/components/icons';
 import { DELETE_WINDOW_MS, type DeleteScope } from '@/lib/messages';
 
 import { MenuSurface } from './MenuSurface';
@@ -41,7 +41,7 @@ const WINDOW_LABEL = `${Math.round(DELETE_WINDOW_MS / 3_600_000)} hours`;
  * `both` confirms asking; `accept` confirms agreeing to someone else's
  * request, and is where the banner's "Clear for both" opens the menu.
  */
-export type ThreadMenuStage = 'menu' | DeleteScope | 'both' | 'accept';
+export type ThreadMenuStage = 'menu' | DeleteScope | 'both' | 'accept' | 'block';
 
 export function ThreadMenu({
   otherName,
@@ -49,6 +49,13 @@ export function ThreadMenu({
   busy,
   initialStage = 'menu',
   canAskBoth,
+  canMute,
+  muted,
+  canBlock,
+  blockedByMe,
+  onToggleMute,
+  onBlock,
+  onUnblock,
   onClear,
   onAskBoth,
   onAcceptBoth,
@@ -65,6 +72,14 @@ export function ThreadMenu({
    * withdrawn, and a second could not be made anyway.
    */
   canAskBoth: boolean;
+  /** False until a conversation exists: there is nothing to mute yet. */
+  canMute: boolean;
+  muted: boolean;
+  canBlock: boolean;
+  blockedByMe: boolean;
+  onToggleMute: () => void;
+  onBlock: () => void;
+  onUnblock: () => void;
   onClear: (scope: DeleteScope) => void;
   onAskBoth: () => void;
   onAcceptBoth: () => void;
@@ -79,6 +94,11 @@ export function ThreadMenu({
     <MenuSurface anchor={anchor} label="Conversation actions" onClose={onClose}>
       {stage === 'menu' && (
         <>
+          {canMute && (
+            <button type="button" role="menuitem" onClick={onToggleMute}>
+              {muted ? <Bell /> : <BellOff />} {muted ? 'Unmute this conversation' : 'Mute this conversation'}
+            </button>
+          )}
           <button type="button" role="menuitem" onClick={() => setStage('me')}>
             <Trash /> Clear chat for me
           </button>
@@ -90,6 +110,38 @@ export function ThreadMenu({
               <Trash /> Clear chat for both of you
             </button>
           )}
+          {canBlock &&
+            (blockedByMe ? (
+              <button type="button" role="menuitem" onClick={onUnblock}>
+                Unblock {name}
+              </button>
+            ) : (
+              <button type="button" role="menuitem" className="danger" onClick={() => setStage('block')}>
+                Block {name}
+              </button>
+            ))}
+        </>
+      )}
+      {/*
+        Block asks first, because it is not only about messages: it also ends
+        both follows, and unblocking later does not restore them. The other
+        person is not told — the copy says so, since that is the first thing
+        people wonder.
+      */}
+      {stage === 'block' && (
+        <>
+          <p className="msg-sheet-title">Block {name}?</p>
+          <p className="msg-sheet-note">
+            {Name} won&rsquo;t be able to message you, and you&rsquo;ll stop following each other.
+            They aren&rsquo;t told. This conversation stays here, and you can unblock them later
+            from this menu.
+          </p>
+          <button type="button" role="menuitem" className="danger" disabled={busy} onClick={onBlock}>
+            Block
+          </button>
+          <button type="button" role="menuitem" className="msg-sheet-cancel" onClick={onClose}>
+            Cancel
+          </button>
         </>
       )}
 

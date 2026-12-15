@@ -51,6 +51,10 @@ export interface AuthUser {
   profileVisibility: 'public' | 'private';
   /** Mutual: off means you neither send receipts nor see them. */
   readReceipts?: boolean;
+  /** Silences every message alert; messages still arrive and count as unread. */
+  muteAllMessages?: boolean;
+  /** Who sees when I was last active: exact time, a coarse label, or nothing. */
+  lastSeenVisibility?: LastSeenVisibility;
   /** Denormalized, accepted edges only — never counts a pending request. */
   followerCount: number;
   followingCount: number;
@@ -173,4 +177,10 @@ export interface ProfileUpdateInput {
   profileVisibility?: 'public' | 'private';
   /** Mutual: off means you neither send read receipts nor see them. */
   readReceipts?: boolean;
+  /** Silences every message alert; messages still arrive and count as unread. */
+  muteAllMessages?: boolean;
+  /** Who sees when I was last active: exact time, a coarse label, or nothing. */
+  lastSeenVisibility?: LastSeenVisibility;
 }
+
+export type LastSeenVisibility = 'exact' | 'recently' | 'hidden';
