@@ -790,3 +790,64 @@ html[data-theme='dark'] body:has(.v2-theme) .toast i {
     animation: none;
   }
 }
+
+/* --- Messages: desktop layout ----------------------------------------------
+   The thread used to be a 720px column centred in whatever the inbox left,
+   which at 1440px and up meant wide empty bands either side of the
+   conversation. On desktop it now spans its pane: the header, the messages,
+   the date dividers and the composer share one horizontal inset
+   (--thread-x), so their edges line up. A long message keeps a readable
+   measure through the bubble's own cap rather than the column's. The inbox
+   grows a little on wide screens so names, previews, times and counts fit.
+   Phones keep their layout. */
+@media (min-width: 900px) {
+  .v2-theme .msg-shell {
+    --thread-x: clamp(20px, 2.6vw, 44px);
+    max-width: none;
+    grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr);
+  }
+  .v2-theme .thread-head {
+    padding-left: var(--thread-x);
+    padding-right: var(--thread-x);
+  }
+  .v2-theme .thread-log {
+    padding: 0;
+  }
+  .v2-theme .thread-inner {
+    max-width: none;
+    padding: 20px var(--thread-x) 24px;
+  }
+  .v2-theme .chat-composer {
+    padding: 12px var(--thread-x) 16px;
+  }
+  .v2-theme .chat-composer-inner {
+    max-width: none;
+    padding: 0;
+  }
+  .v2-theme .bubble {
+    max-width: min(65%, 640px);
+  }
+  .v2-theme .conv {
+    padding: 14px 20px;
+  }
+}
+
+/* --- Messages: voice notes ---------------------------------------------------
+   The time sits inside the bubble, on its own line under the player (the
+   player's duration holds the corner a text stamp would use). The player gives
+   way on a narrow phone instead of being cut off at the bubble's edge. */
+.v2-theme .bubble.media.voice {
+  width: min(280px, calc(100vw - 96px));
+  max-width: none;
+}
+.v2-theme .bubble.media.voice .voice-note {
+  width: 100%;
+}
+.v2-theme .bubble-time.voice-stamp {
+  position: static;
+  display: block;
+  margin-top: -6px;
+  padding: 0 12px 7px;
+  text-align: right;
+  line-height: 1;
+}
