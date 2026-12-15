@@ -38,6 +38,7 @@ import {
   isValidAge,
   str,
 } from '../utils/validation';
+import { cleanGameGenres } from '../services/gameGenres';
 
 /* ------------------------------- profiles -------------------------------- */
 
@@ -102,6 +103,19 @@ export async function updateMe(req: Request, res: Response): Promise<Response> {
       patch.favouriteMood = body.favouriteMood;
     }
     if (body.favouriteGenres !== undefined) patch.favouriteGenres = cleanGenres(body.favouriteGenres);
+
+    /**
+     * Onboarding's "Are you a gamer?". No clears the game genres, so a later
+     * Yes starts from an empty picker rather than from stale picks.
+     */
+    if (body.gamer !== undefined) {
+      if (typeof body.gamer !== 'boolean') return fail(res, 'Gamer must be true or false', 422);
+      patch.gamer = body.gamer;
+      if (!body.gamer) patch.favouriteGameGenres = [];
+    }
+    if (body.favouriteGameGenres !== undefined && body.gamer !== false) {
+      patch.favouriteGameGenres = cleanGameGenres(body.favouriteGameGenres);
+    }
 
     /**
      * The privacy toggle. Switching to private deliberately does **not**

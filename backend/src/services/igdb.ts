@@ -158,6 +158,22 @@ export async function getPopularGames(): Promise<CatalogSummary[]> {
   return games.map(toSummary);
 }
 
+/**
+ * Well-liked games in one IGDB genre — what a new gamer's first picks come
+ * from. Rated by enough people to mean something, newest-heavy through the
+ * popularity floor rather than a date cut, so classics still qualify.
+ */
+export async function getGamesByGenre(genreId: number): Promise<CatalogSummary[]> {
+  const games = await igdb<RawGame[]>(
+    'games',
+    `fields ${SUMMARY_FIELDS};` +
+      ` where genres = (${Math.trunc(genreId)}) & total_rating != null & total_rating >= 75` +
+      ' & total_rating_count > 100 & cover != null;' +
+      ' sort total_rating_count desc; limit 20;',
+  );
+  return games.map(toSummary);
+}
+
 export async function getTopRatedGames(): Promise<CatalogSummary[]> {
   const games = await igdb<RawGame[]>(
     'games',

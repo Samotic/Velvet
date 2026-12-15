@@ -10,8 +10,8 @@ import { usePathname } from 'next/navigation';
  * a back button or a deep link all show the right progress without anything
  * needing to be restored.
  */
-const STEPS = ['/onboarding/profile', '/onboarding/avatar', '/onboarding/taste'] as const;
-const LABELS = ['Profile', 'Photo', 'Taste'] as const;
+const STEPS = ['/onboarding/profile', '/onboarding/avatar', '/onboarding/taste', '/onboarding/games'] as const;
+const LABELS = ['Profile', 'Photo', 'Taste', 'Games'] as const;
 
 export function OnboardingFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

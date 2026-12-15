@@ -41,6 +41,10 @@ export interface AuthUser {
   gender?: Gender;
   favouriteGenres: string[];
   favouriteMood?: Mood;
+  /** "Are you a gamer?" — null (or absent) means never asked: nothing is hidden. */
+  gamer?: boolean | null;
+  /** Slugs from `GAME_GENRES` in lib/onboarding.ts. */
+  favouriteGameGenres?: string[];
   pinnedFilms: PinnedFilm[];
   /** Confirmed follows only. Pending requests never grant access. */
   following: string[];
@@ -167,6 +171,8 @@ export interface ProfileUpdateInput {
   gender?: Gender;
   favouriteGenres?: string[];
   favouriteMood?: Mood;
+  gamer?: boolean;
+  favouriteGameGenres?: string[];
   profilePhoto?: string | null;
   pinnedFilms?: PinnedFilm[];
   /** The privacy toggle controls access to profile activity. */

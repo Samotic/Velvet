@@ -65,6 +65,14 @@ export interface IUser {
   gender?: Gender;
   favouriteGenres: string[];
   favouriteMood?: Mood;
+  /**
+   * The answer to onboarding's "Are you a gamer?". `null` means never asked —
+   * every account made before the question existed — and is treated exactly
+   * like the old behaviour: nothing is hidden and nothing is assumed.
+   */
+  gamer: boolean | null;
+  /** Slugs from `GAME_GENRES` (services/gameGenres.ts). Empty unless `gamer`. */
+  favouriteGameGenres: string[];
   pinnedFilms: PinnedFilm[];
   /** Confirmed relationships only; mirrored from the Follow collection. */
   following: Types.ObjectId[];
@@ -197,6 +205,8 @@ const userSchema = new Schema<IUser>(
     gender: { type: String, enum: GENDERS },
     favouriteGenres: { type: [String], default: [] },
     favouriteMood: { type: String, enum: MOODS },
+    gamer: { type: Boolean, default: null },
+    favouriteGameGenres: { type: [String], default: [] },
     pinnedFilms: {
       type: [pinnedFilmSchema],
       default: [],

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { TastePicker } from '@/components/home/TastePicker';
 import { useToast } from '@/components/Toast';
 import { Reveal } from '@/components/ui/Reveal';
 import { V2ButtonLink } from '@/components/v2/Button';
@@ -171,7 +170,14 @@ export function V2Home() {
 
   /* --- render ---------------------------------------------------------------- */
 
-  if (feed?.needsSeeding) return <TastePicker onSeeded={setFeed} />;
+  /*
+   * No rating gate. A new account used to be shown a "rate five titles" picker
+   * here instead of Home, whenever the feed reported `needsSeeding`. Now Home
+   * renders for everyone: with zero ratings the feed simply has no personal
+   * rails yet, and the featured title, Popular this week and the genre picks
+   * (from onboarding's answers) carry the page. Rating stays available on every
+   * title page, whenever the user chooses.
+   */
 
   return (
     <div className="v2-home">

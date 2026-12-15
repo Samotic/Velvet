@@ -37,6 +37,29 @@ export const MIN_GENRES = 3;
 
 export const isGenre = (v: string): boolean => GENRES.some((g) => g.id === v);
 
+/**
+ * The game genres offered after "Are you a gamer?". Mirrors `GAME_GENRES` in
+ * backend/src/services/gameGenres.ts, which maps each slug to an IGDB genre;
+ * a slug that is not in both lists is dropped on save.
+ */
+export const GAME_GENRES = [
+  { id: 'shooter', label: 'Shooter', icon: '⌖' },
+  { id: 'rpg', label: 'RPG', icon: '⚔' },
+  { id: 'adventure', label: 'Adventure', icon: '◈' },
+  { id: 'platformer', label: 'Platformer', icon: '▤' },
+  { id: 'puzzle', label: 'Puzzle', icon: '?' },
+  { id: 'racing', label: 'Racing', icon: '⧗' },
+  { id: 'sports', label: 'Sports', icon: '◉' },
+  { id: 'strategy', label: 'Strategy', icon: '❖' },
+  { id: 'fighting', label: 'Fighting', icon: '✧' },
+  { id: 'simulation', label: 'Simulation', icon: '☗' },
+  { id: 'indie', label: 'Indie', icon: '✦' },
+  { id: 'arcade', label: 'Arcade', icon: '☺' },
+] as const;
+
+/** At least one, so a "yes" always gives recommendations something to go on. */
+export const MIN_GAME_GENRES = 1;
+
 /* --------------------------------- moods --------------------------------- */
 
 export const MOODS: { id: Mood; label: string }[] = [

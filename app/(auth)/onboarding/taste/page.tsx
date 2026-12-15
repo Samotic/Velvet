@@ -8,20 +8,20 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { StepTaste } from '@/components/onboarding/StepTaste';
 import { useToast } from '@/components/Toast';
 import { ApiError } from '@/lib/api';
-import { saveOnboardingStep } from '@/lib/auth';
 import type { Mood } from '@/lib/authTypes';
 import { MIN_GENRES } from '@/lib/onboarding';
 
 /**
- * Step 3 — genres and mood. Skippable, and the last one.
+ * Step 3 — genres and mood. Skippable. Next comes "Are you a gamer?", which
+ * is the last step and the one that marks setup finished.
  *
  * Saved through `updateProfile` (PUT /api/users/me) rather than the older
  * `complete-onboarding` endpoint, because that one also demands age and gender —
  * fields this three-step flow never asks for. Sending it a partial payload would
  * just 422.
  *
- * Finishing marks step 3, which is what tells the middleware gate this account
- * is done and should be redirected out of the flow from now on.
+ * This page no longer marks step 3: the gamer question does, so leaving here
+ * half-way still brings the user back to finish it.
  */
 export default function OnboardingTastePage() {
   const router = useRouter();
@@ -44,23 +44,17 @@ export default function OnboardingTastePage() {
     setBusy(true);
     try {
       await updateProfile({ favouriteGenres: genres, favouriteMood: mood });
-      await saveOnboardingStep(3);
-      router.replace('/');
+      router.push('/onboarding/games');
     } catch (err) {
       toast.bad(err instanceof ApiError ? err.message : 'Could not save your taste profile');
       setBusy(false);
     }
   }
 
-  /** Skipping still completes the flow — an empty taste profile is a valid one. */
-  async function skip() {
+  /** Skipping moves on to the gamer question — an empty taste profile is a valid one. */
+  function skip() {
     setBusy(true);
-    try {
-      await saveOnboardingStep(3);
-    } catch {
-      /* the gate re-offers this step at worst */
-    }
-    router.replace('/');
+    router.push('/onboarding/games');
   }
 
   return (
@@ -79,7 +73,7 @@ export default function OnboardingTastePage() {
           href="/"
           onClick={(e) => {
             e.preventDefault();
-            void skip();
+            skip();
           }}
         >
           Skip for now
