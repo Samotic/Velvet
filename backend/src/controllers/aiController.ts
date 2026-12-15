@@ -429,7 +429,7 @@ async function answerTurn(opts: {
   timeZone?: string;
   route: string;
   emit?: Emit;
-}): Promise<{ row: Record<string, unknown>; error: ErrorInfo | null }> {
+}): Promise<{ row: Record<string, unknown>; error: ErrorInfo | null; model?: string }> {
   const t0 = Date.now();
   const stage: Record<string, number | string> = {};
   const request = parseRequest(opts.question);
@@ -499,7 +499,7 @@ async function answerTurn(opts: {
     );
     stage.total = Date.now() - t0;
     console.log(`ai req=${short(opts.answerId)} route=${opts.route} ${fmt(stage)} outcome=ok`);
-    return { row: row!.toJSON(), error: null };
+    return { row: row!.toJSON(), error: null, model: typeof stage.model === 'string' ? stage.model : undefined };
   } catch (err) {
     const info = categorise(err);
     stage.total = Date.now() - t0;
@@ -700,7 +700,7 @@ export async function chatStream(req: Request, res: Response): Promise<Response 
       emit('pending', { message: turns.answer.toJSON() });
     } else {
       const context = body.context as Record<string, unknown> | undefined;
-      const { row, error } = await answerTurn({
+      const { row, error, model } = await answerTurn({
         userId,
         profile,
         conversationId,
@@ -717,7 +717,8 @@ export async function chatStream(req: Request, res: Response): Promise<Response 
         if ((row as { status?: string }).status === 'complete') emit('done', { message: row, remaining, fallback: true, error });
         else emit('error', { ...error, message: error.message, messageId: String(turns.answer._id) });
       } else {
-        emit('done', { message: row, remaining });
+        // The model that answered: not secret, and what a speed report needs.
+        emit('done', { message: row, remaining, model });
       }
     }
     clearInterval(beat);
@@ -802,7 +803,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
     }
 
     const context = body.context as Record<string, unknown> | undefined;
-    const { row, error } = await answerTurn({
+    const { row, error, model } = await answerTurn({
       userId,
       profile,
       conversationId: user.aiConversationId ?? null,
@@ -821,7 +822,7 @@ export async function chat(req: Request, res: Response): Promise<Response> {
       const status = error.code === 'blocked' ? 422 : error.code === 'timeout' ? 504 : error.code === 'error' ? 502 : 503;
       return fail(res, error.code === 'blocked' ? `AI_BLOCKED: ${error.message}` : error.message, status);
     }
-    return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining });
+    return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, model });
   } catch (err) {
     if (consumed) await refundQuota(userId).catch(() => {});
     const info = categorise(err);
@@ -1080,7 +1081,7 @@ export async function identify(req: Request, res: Response): Promise<Response> {
       const row = await finish(lines.join('\n\n'), media);
       stage.total = Date.now() - t0;
       console.log(`ai req=${short(answerId)} route=identify ${fmt(stage)} outcome=ok`);
-      return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, linkStatus: source === 'link' ? 'preview' : undefined });
+      return ok(res, { message: row, userMessage: turns.asked.toJSON(), remaining: quota.remaining, linkStatus: source === 'link' ? 'preview' : undefined, model });
     } catch (err) {
       await refundQuota(userId).catch(() => {});
       consumed = false;
