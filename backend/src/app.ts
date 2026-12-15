@@ -97,6 +97,10 @@ export function createApp(): Application {
   );
   // 8MB: profile photos arrive as base64 data URLs on a JSON body, and base64
   // inflates by about a third. The upload service caps the string itself.
+  // A short video for the advisor's "what is this from?" arrives as base64 on
+  // the JSON body; only that route gets the larger limit. The parser below
+  // skips a body this one already read.
+  app.use('/api/ai/identify', express.json({ limit: '22mb' }));
   app.use(express.json({ limit: '8mb' }));
 
   // After the body parser and before any route: by the time a handler runs, no
