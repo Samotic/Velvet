@@ -5,9 +5,12 @@ import { ACCEPT_LEASE_MS, ClearRequest, type IClearRequest } from '../models/Cle
 import { Conversation, type IConversationPreview } from '../models/Conversation';
 import { pairKeyFor } from '../models/conversationKey';
 import { EDIT_HISTORY_LIMIT, MESSAGE_KINDS, Message, type MessageKind } from '../models/Message';
+import { Block } from '../models/Block';
 import { Rating } from '../models/Rating';
 import { User } from '../models/User';
-import { emitToUser } from '../lib/socket';
+import { emitToUser, isOnline } from '../lib/socket';
+import { presenceFor } from '../services/presence';
+import { sendPush } from '../services/push';
 import { fail, ok } from '../utils/http';
 import {
   notify,
@@ -108,6 +111,29 @@ async function isMutual(me: string, other: string): Promise<boolean> {
 }
 
 /**
+ * Which way a block runs between two people, if at all. `byMe` wins when both
+ * exist, so whoever blocked always sees Unblock. `byThem` is never named to
+ * the blocked person: they see what any pair that doesn't follow each other
+ * sees, because saying "you are blocked" is the information a harasser probes
+ * for (see models/Block.ts).
+ */
+async function blockBetween(me: string, other: string): Promise<'byMe' | 'byThem' | null> {
+  const rows = await Block.find({
+    $or: [
+      { blockerId: me, blockedId: other },
+      { blockerId: other, blockedId: me },
+    ],
+  })
+    .select('blockerId')
+    .lean();
+  if (!rows.length) return null;
+  return rows.some((r) => String(r.blockerId) === me) ? 'byMe' : 'byThem';
+}
+
+const isMutedFor = (mutedBy: unknown, userId: string): boolean =>
+  Array.isArray(mutedBy) && mutedBy.some((id) => String(id) === userId);
+
+/**
  * Finds or creates the thread between two people.
  *
  * Looked up by `pairKey`, the field the unique index is on — not by
@@ -154,9 +180,12 @@ export async function conversations(req: Request, res: Response): Promise<Respon
      * query for the page, ascending, so the newest clear is the last one set.
      */
     const clearedAt = new Map<string, Date>();
-    if (rows.length) {
+    // Only a row with an empty preview can be showing "Chat cleared", so only
+    // those cost a lookup. Most inboxes have none, which saves a round trip.
+    const maybeCleared = rows.filter((c) => !(c.lastFor?.get(me)?.text ?? c.lastMessage));
+    if (maybeCleared.length) {
       const accepted = await ClearRequest.find({
-        conversationId: { $in: rows.map((c) => c._id) },
+        conversationId: { $in: maybeCleared.map((c) => c._id) },
         status: 'accepted',
       })
         .sort({ resolvedAt: 1 })
@@ -209,6 +238,7 @@ export async function conversations(req: Request, res: Response): Promise<Respon
           lastMessageAt: cleared ?? preview.at,
           lastFromMe: !cleared && String(preview.senderId ?? '') === me,
           unread: c.unread?.get(me) ?? 0,
+          muted: isMutedFor(c.mutedBy, me),
         };
       })
       .filter((c): c is NonNullable<typeof c> => c !== null);
@@ -267,6 +297,33 @@ export async function unreadCount(req: Request, res: Response): Promise<Response
   }
 }
 
+/**
+ * GET /api/messages/unread — `{ total, byUser }`, keyed by the other person's
+ * id, from the same per-reader counters the inbox rows show, so the badge and
+ * the list cannot disagree. One indexed query.
+ */
+export async function unreadSummary(req: Request, res: Response): Promise<Response> {
+  try {
+    const me = req.user!.userId;
+    const rows = await Conversation.find({ participants: me, [`unread.${me}`]: { $gt: 0 } })
+      .select('participants unread')
+      .lean();
+    const byUser: Record<string, number> = {};
+    let total = 0;
+    for (const c of rows) {
+      const n = Number((c.unread as unknown as Record<string, number> | undefined)?.[me] ?? 0);
+      const other = c.participants.map(String).find((p) => p !== me);
+      if (!other || !(n > 0)) continue;
+      byUser[other] = n;
+      total += n;
+    }
+    return ok(res, { total, byUser });
+  } catch (err) {
+    console.error('unreadSummary error:', err);
+    return fail(res, 'Could not load your unread count', 500);
+  }
+}
+
 /* -------------------------------- thread --------------------------------- */
 
 /** GET /api/messages/:userId — one thread, oldest first, plus the other person. */
@@ -277,44 +334,41 @@ export async function thread(req: Request, res: Response): Promise<Response> {
 
     const me = req.user!.userId;
 
-    const other = await User.findById(otherId).lean();
+    /**
+     * Every independent read in one round trip. They used to run one after
+     * another — six in a row before the messages — and at ~150ms a round trip
+     * on production that was most of the 1.5s a conversation took to open.
+     *
+     * History stays readable after a follow is withdrawn — only sending stops.
+     * Deleting the view too would make an unfollow silently destroy the record
+     * of a conversation both people had. (That is what `rel` is for.)
+     *
+     * The receipt half: the `read` flag is stripped from **my own sent
+     * messages** when the pair is not mutually opted in. Without this, turning
+     * receipts off would stop the live tick and then leak the whole history the
+     * next time the thread was opened. Only outgoing messages are touched; on an
+     * incoming one `read` is my own unread state.
+     */
+    const [other, convo, filmCount, rel, receipts, block] = await Promise.all([
+      User.findById(otherId).select('+lastSeenAt').lean(),
+      Conversation.findOne({ pairKey: pairKeyFor(me, otherId) }).select('_id mutedBy'),
+      Rating.countDocuments({ userId: otherId }),
+      relationBetween(me, otherId),
+      receiptsActiveBetween(me, otherId),
+      blockBetween(me, otherId),
+    ]);
     if (!other) return fail(res, 'User not found', 404);
 
-    const convo = await Conversation.findOne({ pairKey: pairKeyFor(me, otherId) }).select('_id');
-
-    const messages = convo
-      ? await Message.find({ conversationId: convo._id, ...Message.visibleTo(me) })
-          .sort({ createdAt: 1 })
-          .limit(500)
-      : [];
-
-    const filmCount = await Rating.countDocuments({ userId: other._id });
-
-    // History stays readable after a follow is withdrawn — only sending stops.
-    // Deleting the view too would make an unfollow silently destroy the record
-    // of a conversation both people had.
-    const rel = await relationBetween(me, otherId);
-
     /**
-     * The socket event is only half of a receipt. The other half is `read` on
-     * the stored message, which a reload would hand over regardless.
-     *
-     * So the flag is stripped from **my own sent messages** when the pair is
-     * not mutually opted in. Without this, turning receipts off would stop the
-     * live tick and then leak the whole history the next time the thread was
-     * opened — the setting would look like it worked and not work.
-     *
-     * Only outgoing messages are touched. On an incoming one `read` is *my*
-     * unread state, which is mine to know and nothing to do with disclosure.
+     * The second round: the messages, and where this thread stands on clearing
+     * for both (a pending request drives the banner, the latest accepted one
+     * the "cleared this chat" line).
      */
-    const receipts = await receiptsActiveBetween(me, otherId);
-
-    /**
-     * Where this thread stands on clearing for both: a pending request drives
-     * the banner, the latest accepted one the "cleared this chat" line.
-     */
-    const [pendingClear, lastClear] = convo
+    const [messages, pendingClear, lastClear] = convo
       ? await Promise.all([
+          Message.find({ conversationId: convo._id, ...Message.visibleTo(me) })
+            .sort({ createdAt: 1 })
+            .limit(500),
           ClearRequest.findOne({ conversationId: convo._id, status: 'pending' })
             .select('_id requesterId createdAt')
             .lean(),
@@ -323,7 +377,22 @@ export async function thread(req: Request, res: Response): Promise<Response> {
             .select('resolvedAt')
             .lean(),
         ])
-      : [null, null];
+      : [[], null, null];
+
+    /**
+     * Presence after the owner's "Last seen" setting (services/presence.ts),
+     * and none at all across a block in either direction — the blocked person
+     * sees exactly what "Hidden" looks like, so the block is not disclosed.
+     *
+     * Only someone this person talks to sees it: a mutual follow (who may
+     * message them) or an existing conversation. Any signed-in account can
+     * open /messages/<id> for anyone, and without this gate "Exact time" would
+     * hand a stranger the timestamp.
+     */
+    const mutual = rel.outgoing === 'accepted' && rel.incoming === 'accepted';
+    const presence = block || !(mutual || convo)
+      ? null
+      : presenceFor(other.lastSeenVisibility, isOnline(otherId), other.lastSeenAt);
 
     return ok(res, {
       messages: messages.map((m) => {
@@ -332,7 +401,13 @@ export async function thread(req: Request, res: Response): Promise<Response> {
         return json;
       }),
       user: publicProfile(other, me, filmCount, rel),
-      canMessage: rel.outgoing === 'accepted' && rel.incoming === 'accepted',
+      canMessage: !block && rel.outgoing === 'accepted' && rel.incoming === 'accepted',
+      /** Only the blocker learns of a block; the blocked side reads as `false`. */
+      blockedByMe: block === 'byMe',
+      muted: convo ? isMutedFor(convo.mutedBy, me) : false,
+      /** Whether there is a conversation to mute yet. */
+      hasConversation: Boolean(convo),
+      presence,
       /** Lets the client render nothing at all, rather than a greyed-out tick. */
       readReceipts: receipts,
       clearRequest: pendingClear
@@ -404,21 +479,42 @@ export async function send(req: Request, res: Response): Promise<Response> {
     const clientId =
       typeof body.clientId === 'string' && CLIENT_ID_RE.test(body.clientId) ? body.clientId : null;
 
-    const other = await User.findById(otherId).select('_id');
+    /**
+     * Every independent check in one round trip. They used to run one after
+     * another, and with ~150ms per Mongo round trip on production that chain
+     * was most of the 1.4s a message took to reach the other person.
+     */
+    const [other, sender, existing, mutual, block, found] = await Promise.all([
+      User.findById(otherId).select('_id muteAllMessages').lean(),
+      User.findById(me).select('displayName username profilePhoto').lean(),
+      clientId ? Message.findOne({ senderId: me, clientId }) : Promise.resolve(null),
+      isMutual(me, otherId),
+      blockBetween(me, otherId),
+      Conversation.findOne({ pairKey: pairKeyFor(me, otherId) }).select('_id mutedBy'),
+    ]);
     if (!other) return fail(res, 'User not found', 404);
 
-    if (clientId) {
-      const existing = await Message.findOne({ senderId: me, clientId });
-      if (existing) {
-        if (String(existing.receiverId) !== otherId) return fail(res, 'That message id is already in use', 409);
-        return ok(res, { message: existing.toJSON(), duplicate: true });
-      }
+    // A retry of a send that already landed returns that message, before any
+    // gate: the relationship may have changed since, but the message exists.
+    if (existing) {
+      if (String(existing.receiverId) !== otherId) return fail(res, 'That message id is already in use', 409);
+      return ok(res, { message: existing.toJSON(), duplicate: true });
+    }
+
+    /**
+     * Blocking, enforced here and not only by the follow edges it removes:
+     * a block must hold even if a follow were ever re-created around it. The
+     * blocker is told why; the blocked person gets the same answer as any pair
+     * that doesn't follow each other, so the block is never disclosed.
+     */
+    if (block === 'byMe') {
+      return fail(res, 'BLOCKED: You blocked this account. Unblock them to send a message.', 403);
     }
 
     // Checked before the conversation is created, so a blocked send leaves no
     // empty thread behind in either inbox — and before the upload, so a
     // non-mutual sender can never spend the operator's Cloudinary quota.
-    if (!(await isMutual(me, otherId))) {
+    if (block === 'byThem' || !mutual) {
       return fail(res, 'NOT_MUTUAL: You can only message people who follow you back', 403);
     }
 
@@ -472,7 +568,7 @@ export async function send(req: Request, res: Response): Promise<Response> {
       }
     }
 
-    const convo = await conversationFor(me, otherId);
+    const convo = found ?? (await conversationFor(me, otherId));
 
     let message;
     try {
@@ -520,24 +616,43 @@ export async function send(req: Request, res: Response): Promise<Response> {
     // rather than the empty string the body would give them.
     const preview = previewFor(kind, text);
 
-    // The unread counter is per-reader, so only the recipient's goes up.
-    await Conversation.updateOne({ _id: convo._id }, { $inc: { [`unread.${otherId}`]: 1 } });
-
-    /**
-     * Previews go through the one helper the delete paths also use, so the
-     * three writers of `lastFor` cannot disagree. The message is handed over
-     * as `justSent`: it was created a line ago, so it is provably the newest
-     * for both participants and the helper can skip its two lookups — this
-     * stays as cheap as the single `$set` it replaced.
-     */
-    await recomputePreview(convo._id, [me, otherId], message);
-
     const payload = message.toJSON();
 
-    // Push to the recipient, and to the sender's other tabs so a second window
-    // shows the message it didn't send.
-    emitToUser(otherId, 'message:new', payload);
-    emitToUser(me, 'message:new', payload);
+    /**
+     * Muted for the recipient: by them, for this conversation or for all
+     * messages. A muted message still arrives and still counts as unread; it
+     * only raises no alert — no pop-up, no bell card, no email, no push.
+     */
+    const muted = Boolean(other.muteAllMessages) || isMutedFor(convo.mutedBy, otherId);
+    const from = sender
+      ? {
+          id: me,
+          displayName: sender.displayName,
+          username: sender.username,
+          profilePhoto: sender.profilePhoto ?? null,
+        }
+      : null;
+
+    /**
+     * Delivered first. The recipient's screen used to wait for the unread
+     * counter and the preview writes below; it has the message now, and the
+     * bookkeeping follows in one parallel round. `from` lets the pop-up name
+     * the sender without a lookup. The sender's other tabs get it too, so a
+     * second window shows the message it didn't send.
+     */
+    emitToUser(otherId, 'message:new', { ...payload, from, muted });
+    emitToUser(me, 'message:new', { ...payload, from });
+
+    /**
+     * The unread counter is per-reader, so only the recipient's goes up.
+     * Previews go through the one helper the delete paths also use, so the
+     * three writers of `lastFor` cannot disagree; `justSent` lets it skip its
+     * lookups. The two touch different fields of one document and run together.
+     */
+    await Promise.all([
+      Conversation.updateOne({ _id: convo._id }, { $inc: { [`unread.${otherId}`]: 1 } }),
+      recomputePreview(convo._id, [me, otherId], message),
+    ]);
 
     // Deliberately not awaited. The recipient already has the message over the
     // socket above, and nothing in the response depends on this. Awaiting it put
@@ -545,13 +660,26 @@ export async function send(req: Request, res: Response): Promise<Response> {
     // critical path, so every send waited on an email the sender never sees.
     // `notify` never throws — it swallows and logs its own failures — so there
     // is no rejection to strand here.
-    void notify({
-      userId: otherId,
-      type: 'message',
-      fromUserId: me,
-      messageId: message._id,
-      preview,
-    });
+    if (!muted) {
+      void notify({
+        userId: otherId,
+        type: 'message',
+        fromUserId: me,
+        messageId: message._id,
+        preview,
+      });
+
+      // Browser push only while Velvet is closed everywhere: an open tab gets
+      // the in-app pop-up instead, and two alerts for one message is noise.
+      if (!isOnline(otherId) && from) {
+        void sendPush(otherId, {
+          title: from.displayName,
+          body: preview,
+          url: `/messages/${me}`,
+          tag: `msg-${me}`,
+        });
+      }
+    }
 
     return ok(res, { message: payload }, 201);
   } catch (err) {
@@ -578,6 +706,10 @@ export async function markRead(req: Request, res: Response): Promise<Response> {
     if (convo) {
       await Conversation.updateOne({ _id: convo._id }, { $set: { [`unread.${me}`]: 0 } });
 
+      // Every tab I have open drops this thread's count and the badge with it,
+      // not only the one that opened it.
+      emitToUser(me, 'conversation:read', { withUserId: otherId });
+
       /**
        * The receipt is only sent when **both** sides are opted in.
        *
@@ -603,6 +735,36 @@ export async function markRead(req: Request, res: Response): Promise<Response> {
   } catch (err) {
     console.error('markRead error:', err);
     return fail(res, 'Could not update that conversation', 500);
+  }
+}
+
+/**
+ * POST / DELETE /api/messages/:userId/mute — mutes or unmutes alerts for this
+ * one conversation, for me only. The other person is not told. Idempotent.
+ */
+export async function mute(req: Request, res: Response): Promise<Response> {
+  return setMuted(req, res, true);
+}
+export async function unmute(req: Request, res: Response): Promise<Response> {
+  return setMuted(req, res, false);
+}
+async function setMuted(req: Request, res: Response, muted: boolean): Promise<Response> {
+  try {
+    const otherId = req.params.userId;
+    if (!isObjectId(otherId)) return fail(res, 'User not found', 404);
+    const me = req.user!.userId;
+    // No conversation is created just to be muted: an empty thread would
+    // appear in both inboxes reading "Say hello".
+    const r = await Conversation.updateOne(
+      { pairKey: pairKeyFor(me, otherId) },
+      muted ? { $addToSet: { mutedBy: new Types.ObjectId(me) } } : { $pull: { mutedBy: new Types.ObjectId(me) } },
+    );
+    if (r.matchedCount === 0) return fail(res, 'There is no conversation to mute yet', 404);
+    emitToUser(me, 'conversation:muted', { withUserId: otherId, muted });
+    return ok(res, { muted });
+  } catch (err) {
+    console.error('mute error:', err);
+    return fail(res, 'Could not change that setting', 500);
   }
 }
 

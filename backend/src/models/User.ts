@@ -35,6 +35,8 @@ export const AUTH_PROVIDERS: AuthProvider[] = ['local', 'google'];
 /** Visibility of profile content. All new follows require approval. */
 export const PROFILE_VISIBILITIES = ['public', 'private'] as const;
 export type ProfileVisibility = (typeof PROFILE_VISIBILITIES)[number];
+export const LAST_SEEN_VISIBILITIES = ['exact', 'recently', 'hidden'] as const;
+export type LastSeenVisibility = (typeof LAST_SEEN_VISIBILITIES)[number];
 
 /** The persisted user document. `passwordHash` is `select: false`, so it is
  *  omitted from queries unless explicitly requested, and stripped again by the
@@ -86,6 +88,20 @@ export interface IUser {
    * server that never sent one.
    */
   readReceipts: boolean;
+  /**
+   * Silences every message alert at once: no pop-up, no bell card, no email,
+   * no browser push. Messages still arrive and still count as unread.
+   */
+  muteAllMessages: boolean;
+  /**
+   * Who may see when this account was last active, and how precisely.
+   * `exact` shows "Online" or the date and time; `recently` only a coarse
+   * bucket (never "Online"); `hidden` nothing. Enforced in
+   * `services/presence.ts`: `lastSeenAt` never leaves the server otherwise.
+   */
+  lastSeenVisibility: LastSeenVisibility;
+  /** When the last open tab went away. `select: false`; read by name only. */
+  lastSeenAt: Date | null;
   /**
    * Denormalized counts, maintained by `$inc` alongside every edge write.
    *
@@ -218,6 +234,10 @@ const userSchema = new Schema<IUser>(
     profileVisibility: { type: String, enum: PROFILE_VISIBILITIES, default: 'public' },
     /** Default on: the feature is only meaningful if most people are in it. */
     readReceipts: { type: Boolean, default: true },
+    muteAllMessages: { type: Boolean, default: false },
+    /** Recently by default: a new account discloses nothing precise. */
+    lastSeenVisibility: { type: String, enum: LAST_SEEN_VISIBILITIES, default: 'recently' },
+    lastSeenAt: { type: Date, default: null, select: false },
     followerCount: { type: Number, default: 0, min: 0 },
     followingCount: { type: Number, default: 0, min: 0 },
     pendingRequestCount: { type: Number, default: 0, min: 0 },
@@ -258,6 +278,9 @@ const userSchema = new Schema<IUser>(
         delete ret.emailVerificationExpires;
         delete ret.passwordResetToken;
         delete ret.passwordResetExpires;
+        // Presence goes out only through services/presence.ts, which applies
+        // the owner's last-seen setting. Never serialised raw.
+        delete ret.lastSeenAt;
         return ret;
       },
     },

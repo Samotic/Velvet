@@ -5,6 +5,7 @@ import { Server as IOServer, type Socket } from 'socket.io';
 import { env, isProd } from '../config/env';
 import { isAllowedOrigin } from '../config/origins';
 import { verifyToken } from '../utils/jwt';
+import { touchLastSeen } from '../services/presence';
 
 /**
  * Socket.io, used for **text messaging and notification badges only**.
@@ -16,6 +17,18 @@ import { verifyToken } from '../utils/jwt';
  */
 
 let io: IOServer | null = null;
+
+/**
+ * Connected tabs per user id. One Railway instance serves every socket, so this
+ * map is the whole truth; a second instance would need a shared store (the
+ * socket.io Redis adapter) before "online" could be trusted.
+ */
+const tabs = new Map<string, number>();
+
+/** Whether the user has Velvet open anywhere right now. */
+export function isOnline(userId: string): boolean {
+  return (tabs.get(userId) ?? 0) > 0;
+}
 
 const roomFor = (userId: string) => `user:${userId}`;
 
@@ -52,6 +65,21 @@ export function initSocket(server: HttpServer): IOServer {
     if (!userId) return;
 
     void socket.join(roomFor(userId));
+
+    // Presence: open tabs per user, in memory. The first tab and the last one
+    // stamp lastSeenAt; nothing in between costs a write.
+    const open = (tabs.get(userId) ?? 0) + 1;
+    tabs.set(userId, open);
+    if (open === 1) void touchLastSeen(userId);
+    socket.on('disconnect', () => {
+      const left = (tabs.get(userId) ?? 1) - 1;
+      if (left > 0) {
+        tabs.set(userId, left);
+        return;
+      }
+      tabs.delete(userId);
+      void touchLastSeen(userId);
+    });
 
     /**
      * Typing indicator. Relayed straight to the recipient without persistence —
