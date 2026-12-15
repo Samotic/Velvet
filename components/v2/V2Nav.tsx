@@ -5,11 +5,13 @@ import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
-import { Bell, Bookmark, ChevronRight, Logout, Profile, Settings } from '@/components/icons';
+import { Bell, Bookmark, ChevronRight, Logout, Moon, Profile, Settings, Sun } from '@/components/icons';
+import { ThemeConfirm } from '@/components/v2/ThemeConfirm';
 import { Avatar } from '@/components/ui/Avatar';
 import { api } from '@/lib/api';
 import { onNotificationsChange } from '@/lib/notifications';
 import { onSocket } from '@/lib/socket';
+import { setTheme, useTheme, type Theme } from '@/lib/theme';
 
 const isAt = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
@@ -44,6 +46,11 @@ export function V2Nav() {
   const [unreadMsgs, setUnreadMsgs] = useState(0);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const theme = useTheme();
+  /** The mode waiting on "Yes, switch". Owned here, not by the menu, so it
+   *  outlives the menu closing behind it. */
+  const [askTheme, setAskTheme] = useState<Theme | null>(null);
+  const accountBtn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const loadCounts = useCallback(async () => {
@@ -144,6 +151,7 @@ export function V2Nav() {
 
           <div className="v2-menu-wrap" ref={menuRef}>
             <button
+              ref={accountBtn}
               type="button"
               className="v2-account"
               aria-haspopup="menu"
@@ -166,6 +174,35 @@ export function V2Nav() {
                   <Settings /> Settings
                 </Link>
                 <hr />
+                <div className="v2-appearance" role="group" aria-labelledby="v2-appearance-label">
+                  <span className="v2-appearance-label" id="v2-appearance-label">
+                    Appearance
+                  </span>
+                  <div className="v2-appearance-seg">
+                    {(
+                      [
+                        { id: 'light', label: 'Light', Icon: Sun },
+                        { id: 'dark', label: 'Dark', Icon: Moon },
+                      ] as const
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={theme === id}
+                        onClick={() => {
+                          // The active mode is already on: nothing to confirm.
+                          if (theme === id) return;
+                          setMenuOpen(false);
+                          setAskTheme(id);
+                        }}
+                      >
+                        <Icon /> {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <hr />
                 <button type="button" role="menuitem" onClick={() => void logout()}>
                   <Logout /> Sign out
                 </button>
@@ -174,6 +211,20 @@ export function V2Nav() {
           </div>
         </div>
       </nav>
+      {askTheme && (
+        <ThemeConfirm
+          target={askTheme}
+          onCancel={() => {
+            setAskTheme(null);
+            accountBtn.current?.focus();
+          }}
+          onConfirm={() => {
+            setAskTheme(null);
+            setTheme(askTheme);
+            accountBtn.current?.focus();
+          }}
+        />
+      )}
     </header>
   );
 }

@@ -252,7 +252,7 @@
   margin: 14px 0 0;
   padding: 12px 16px;
   border-left: 3px solid var(--v2-line-strong);
-  background: rgba(255, 255, 255, 0.35);
+  background: var(--v2-quote-wash);
   border-radius: 0 var(--v2-radius) var(--v2-radius) 0;
   font-size: 16px;
   line-height: 1.6;
@@ -347,13 +347,13 @@
   color: var(--v2-display);
 }
 .v2-theme .v2-legacy-block .btn-fill {
-  background: var(--v2-accent);
-  border-color: var(--v2-accent);
+  background: var(--v2-fill);
+  border-color: var(--v2-fill);
   color: var(--v2-on-accent);
   border-radius: var(--v2-radius);
 }
 .v2-theme .v2-legacy-block .input {
-  background: #fbf6f2;
+  background: var(--v2-field);
   border-color: var(--v2-line-strong);
   color: var(--v2-ink);
 }

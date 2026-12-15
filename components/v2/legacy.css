@@ -124,13 +124,13 @@
   text-transform: none;
 }
 .v2-theme .btn-fill {
-  background: var(--v2-accent);
-  border-color: var(--v2-accent);
+  background: var(--v2-fill);
+  border-color: var(--v2-fill);
   color: var(--v2-on-accent);
 }
 .v2-theme .btn-fill:hover {
-  background: var(--v2-accent-hover);
-  border-color: var(--v2-accent-hover);
+  background: var(--v2-fill-hover);
+  border-color: var(--v2-fill-hover);
 }
 .v2-theme .btn-primary {
   color: var(--v2-accent);
@@ -200,7 +200,7 @@
   height: 36px;
   top: 6px;
   right: 6px;
-  background: rgba(255, 250, 246, 0.92);
+  background: var(--v2-chip-on-image);
   border: 1px solid var(--v2-line);
   color: var(--v2-ink);
 }
@@ -225,6 +225,8 @@
 }
 
 /* --- toasts ------------------------------------------------------------------ */
+/* Fixed values, not --v2-* tokens: the toast renders outside .v2-theme,
+   where those tokens are undefined. Dark restates them below. */
 body:has(.v2-theme) .toast {
   background: #342829;
   border-color: #342829;
@@ -235,6 +237,15 @@ body:has(.v2-theme) .toast {
 }
 body:has(.v2-theme) .toast i {
   background: #d98a80;
+}
+html[data-theme='dark'] body:has(.v2-theme) .toast {
+  background: #151010;
+  border-color: #3d312e;
+  color: #f3eae3;
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8);
+}
+html[data-theme='dark'] body:has(.v2-theme) .toast i {
+  background: #e0857c;
 }
 
 /* --- AI Advisor --------------------------------------------------------------- */
@@ -379,7 +390,7 @@ body:has(.v2-theme) .toast i {
   height: 20px;
   border-radius: 50%;
   background: var(--v2-danger);
-  color: #fff;
+  color: var(--v2-bg);
   font-size: 13px;
   font-weight: 700;
 }
@@ -441,7 +452,7 @@ body:has(.v2-theme) .toast i {
 .v2-theme .bubble.mine {
   background: var(--chat-accent);
   color: var(--chat-text);
-  box-shadow: inset 0 0 0 1px #e6c8c1;
+  box-shadow: inset 0 0 0 1px var(--v2-selected-line);
 }
 .v2-theme .bubble.theirs {
   background: var(--chat-surface);
@@ -450,17 +461,17 @@ body:has(.v2-theme) .toast i {
 }
 .v2-theme .bubble.mine .voice-play:hover,
 .v2-theme .bubble.theirs .voice-play:hover {
-  background: rgba(43, 34, 33, 0.08);
+  background: var(--v2-hover-wash);
 }
 .v2-theme .chat-send,
 .v2-theme .send-btn {
-  background: var(--v2-accent);
+  background: var(--v2-fill);
   color: var(--v2-on-accent);
 }
 .v2-theme .chat-send:hover:not(:disabled),
 .v2-theme .send-btn:hover:not(:disabled) {
   filter: none;
-  background: var(--v2-accent-hover);
+  background: var(--v2-fill-hover);
 }
 
 /* Phones: the Advisor and the inbox end above the bottom bar, so the composer
