@@ -78,7 +78,14 @@ export async function enablePush(): Promise<PushState> {
       applicationServerKey: keyBytes(key) as BufferSource,
     }));
   const json = sub.toJSON();
-  await api.post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys });
+  try {
+    await api.post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys });
+  } catch (err) {
+    // Velvet refused it: drop the browser's half too, or the switch would read
+    // "on" (a subscription exists) while nothing could ever be delivered.
+    await sub.unsubscribe().catch(() => false);
+    throw err;
+  }
   return 'on';
 }
 

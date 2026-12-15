@@ -6,6 +6,7 @@ import { deviceLabel, isPushEndpoint, isPushKeys } from './push';
 test('accepts the real push services', () => {
   for (const u of [
     'https://fcm.googleapis.com/fcm/send/abc:def',
+    'https://jmt17.google.com/fcm/send/abc:def',
     'https://updates.push.services.mozilla.com/wpush/v2/gAAA',
     'https://web.push.apple.com/QH8p_abc',
     'https://wns2-par02p.notify.windows.com/w/?token=x',
@@ -19,6 +20,9 @@ test('refuses anything the API should not be made to call', () => {
     'http://fcm.googleapis.com/fcm/send/x', // not https
     'https://fcm.googleapis.com.evil.example/x', // suffix trick
     'https://evil.example/?fcm.googleapis.com',
+    'https://google.com/fcm/send/x', // not a push host
+    'https://jmt17.google.com.evil.example/x', // suffix trick
+    'https://mail.google.com/x', // other Google hosts are not push services
     'https://127.0.0.1/push',
     'https://localhost/push',
     'https://169.254.169.254/latest/meta-data',

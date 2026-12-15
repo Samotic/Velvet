@@ -41,6 +41,7 @@ export const vapidPublicKey = (): string | null => (configured ? publicKey : nul
  */
 const PUSH_HOSTS = [
   /^fcm\.googleapis\.com$/, // Chrome, Edge (Chromium), Android
+  /^jmt\d+\.google\.com$/, // the same Google push service, as some Chromium builds receive it
   /^updates\.push\.services\.mozilla\.com$/, // Firefox
   /^web\.push\.apple\.com$/, // Safari, iPhone (Home Screen apps)
   /^[a-z0-9-]+\.notify\.windows\.com$/, // legacy Edge
