@@ -212,6 +212,17 @@ function MessageRow({
         {shape === 'audio' && m.mediaUrl && (
           <VoiceNote src={m.mediaUrl} duration={m.mediaDuration} />
         )}
+        {/*
+          The player's own duration holds the corner a text stamp would take,
+          so a voice note's time sits on its own line under the player — still
+          inside the bubble. Beside the bubble, where it used to go, it drifted
+          to the far edge of the row and read as belonging to nothing.
+        */}
+        {last && shape === 'audio' && (
+          <time className="bubble-time voice-stamp" dateTime={m.createdAt}>
+            {time}
+          </time>
+        )}
       </div>
 
       {/*
@@ -235,17 +246,6 @@ function MessageRow({
         </button>
       )}
 
-      {/*
-        A voice note's own duration already occupies the corner the
-        stamp would take, and the bubble is a fixed 56px, so the stamp
-        sits just beneath it instead of inside. The one deviation from
-        "inside the last bubble", and only for this kind.
-      */}
-      {last && shape === 'audio' && (
-        <time className="bubble-time under" dateTime={m.createdAt}>
-          {time}
-        </time>
-      )}
 
       {/*
         The read receipt. At most one per thread, under the last message the
