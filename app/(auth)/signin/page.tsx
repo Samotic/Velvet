@@ -10,7 +10,7 @@ import { PosterWall } from '@/components/auth/PosterWall';
 import { RippleButton } from '@/components/ui/Ripple';
 import { Loading } from '@/components/ui/States';
 import { ApiError } from '@/lib/api';
-import { GOOGLE_ERRORS } from '@/lib/auth';
+import { forgetGoogleVerifier, GOOGLE_ERRORS, linkGoogle } from '@/lib/auth';
 
 /**
  * Sign in — the app's front door.
@@ -32,9 +32,29 @@ function SignIn() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  /**
+   * Set while a password sign-in is also connecting Google, so the "already
+   * signed in" redirect below waits for the outcome instead of racing it; and
+   * set to the reason if connecting failed, which is shown rather than hidden.
+   */
+  const [holdForLink, setHoldForLink] = useState(false);
+  const [linkFailed, setLinkFailed] = useState('');
+  const [landing, setLanding] = useState('/');
 
   /** Where the middleware wanted to send them before the gate intervened. */
   const next = params.get('next');
+  /**
+   * Set when Continue with Google matched this email to an account that is not
+   * connected to Google yet. Nothing is connected until the owner proves the
+   * account is theirs by signing in to it here.
+   */
+  const [googleLink, setGoogleLink] = useState<string | null>(null);
+  useEffect(() => {
+    // Carried after '#' so it never reaches a server log; `?google_link=` is
+    // still read for links issued by the previous API during the rollout.
+    const fromHash = new URLSearchParams(window.location.hash.slice(1)).get('google_link');
+    setGoogleLink(fromHash ?? params.get('google_link'));
+  }, [params]);
   const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 
   // A failed Google round trip comes back as ?error= — surface it in the same
@@ -45,8 +65,8 @@ function SignIn() {
   }, [params]);
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated) router.replace(safeNext ?? '/');
-  }, [isLoading, isAuthenticated, router, safeNext]);
+    if (!isLoading && isAuthenticated && !holdForLink) router.replace(safeNext ?? '/');
+  }, [isLoading, isAuthenticated, router, safeNext, holdForLink]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -58,12 +78,30 @@ function SignIn() {
     }
 
     setSubmitting(true);
+    if (googleLink) setHoldForLink(true);
     try {
       const user = await login({ email: email.trim(), password });
       // Onboarding wins over `next`: a half-set-up account has no taste profile,
       // and the middleware would bounce them straight back into the flow anyway.
-      router.replace(user.onboardingCompleted ? (safeNext ?? '/') : '/onboarding/profile');
+      const destination = user.onboardingCompleted ? (safeNext ?? '/') : '/onboarding/profile';
+      if (googleLink) {
+        // The password was the proof; connect Google now. A failure does not
+        // undo the sign-in — but it is said out loud, never swallowed: a
+        // silent failure looks exactly like success until the next Google
+        // sign-in asks for the password all over again.
+        try {
+          await linkGoogle(googleLink);
+          forgetGoogleVerifier();
+        } catch (err) {
+          setLanding(destination);
+          setLinkFailed(err instanceof ApiError ? err.message : 'Could not connect Google. Please try again.');
+          setSubmitting(false);
+          return;
+        }
+      }
+      router.replace(destination);
     } catch (err) {
+      setHoldForLink(false);
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Try again.');
       setSubmitting(false);
     }
@@ -94,6 +132,18 @@ function SignIn() {
           <h1 className="auth-heading">Welcome back</h1>
           <p className="auth-sub">Sign in to pick up where you left off.</p>
 
+          {linkFailed && (
+            <div className="form-error" role="alert">
+              You are signed in, but Google was not connected: {linkFailed}{' '}
+              <Link href={landing}>Continue to Velvet</Link>
+            </div>
+          )}
+          {googleLink && !error && !linkFailed && (
+            <div className="form-notice" role="status">
+              You already have a Velvet account with this email. Sign in with your password once to connect Google
+              to it. Forgot it? Reset your password first, then come back and use Continue with Google again.
+            </div>
+          )}
           {error && <div className="form-error">{error}</div>}
 
           <GoogleButton next={safeNext ?? undefined} />
