@@ -171,6 +171,19 @@
   color: #8f2420;
 }
 
+/* A note, not an error: shown when Continue with Google needs the password
+   once before it can connect to an existing account. */
+.v2-auth .form-notice {
+  background: #f0ddd8;
+  border: 1px solid #dac8bf;
+  color: #2b2221;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 12px 14px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+
 /* Google's button keeps its white face; on ivory it needs an edge to sit on. */
 .v2-auth .btn-google {
   border-color: #c9b3a8;
@@ -287,6 +300,11 @@ html[data-theme='dark'] .v2-auth .field-label-link:hover {
 html[data-theme='dark'] .v2-auth .btn-fill:hover {
   background: #b8463f;
   border-color: #b8463f;
+}
+html[data-theme='dark'] .v2-auth .form-notice {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f0e6e0;
 }
 html[data-theme='dark'] .v2-auth .form-error {
   background: rgba(239, 138, 132, 0.12);

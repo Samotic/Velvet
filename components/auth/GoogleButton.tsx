@@ -1,6 +1,6 @@
 'use client';
 
-import { googleSignInUrl } from '@/lib/auth';
+import { googleSignInUrl, startGoogleSignIn } from '@/lib/auth';
 
 /**
  * "Continue with Google".
@@ -29,7 +29,16 @@ export function GoogleButton({
   next?: string;
 }) {
   return (
-    <a className="btn-google" href={googleSignInUrl(next)}>
+    <a
+      className="btn-google"
+      href={googleSignInUrl(next)}
+      onClick={(e) => {
+        // Plain left click: bind the attempt to this tab first (see lib/auth).
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        void startGoogleSignIn(next);
+      }}
+    >
       <GoogleMark />
       {label}
     </a>
