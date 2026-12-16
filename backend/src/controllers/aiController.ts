@@ -23,6 +23,8 @@ import {
 } from '../lib/ai';
 import { isValidAudioDataUrl, stripMimeParams } from '../services/cloudinary';
 import * as tmdb from '../services/tmdb';
+import * as igdb from '../services/igdb';
+import { GAME_GENRES } from '../services/gameGenres';
 import { POSTER_ASPECT, type AdvisorMedia } from '../services/catalogTypes';
 import {
   dislikedTitles,
@@ -883,36 +885,49 @@ export async function newConversation(req: Request, res: Response): Promise<Resp
 export async function picks(req: Request, res: Response): Promise<Response> {
   try {
     const userId = req.user!.userId;
-    const user = await User.findById(userId).select('favouriteGenres favouriteMood').lean();
+    const user = await User.findById(userId)
+      .select('favouriteGenres favouriteMood gamer favouriteGameGenres')
+      .lean();
     if (!user) return fail(res, 'User not found', 404);
 
     const genres = user.favouriteGenres ?? [];
-    if (!genres.length) return ok(res, { picks: [] });
+    // Games only for someone who said yes — `null` (never asked) keeps the old
+    // films-only picks, so existing accounts see exactly what they saw before.
+    const gameGenres = user.gamer === true ? (user.favouriteGameGenres ?? []) : [];
+    if (!genres.length && !gameGenres.length) return ok(res, { picks: [] });
 
     const rated = await Rating.find({ userId }).select('contentId contentType').lean();
     const seen = new Set(rated.map((r) => `${r.contentType}:${r.contentId}`));
 
-    // Two genres, so the rail reflects breadth rather than one preference.
-    const chosen = genres.slice(0, 2);
-    const rails = await Promise.all(
-      chosen.map(async (genre) => {
-        const genreId = tmdb.TMDB_GENRE_IDS[genre.toLowerCase()];
-        if (!genreId) return [];
-        const items = await tmdb
-          .discover({ type: 'movie', genreId, minScore: 6.5, sort: 'popularity.desc' })
-          .catch(() => []);
-        return items.map((item) => ({
-          item,
-          reason: `You told us you love ${genre.toLowerCase()} — this is one of the best-reviewed in that lane right now.`,
-        }));
-      }),
-    );
+    // Two genres of each, so the rail reflects breadth rather than one preference.
+    const filmRails = genres.slice(0, 2).map(async (genre) => {
+      const genreId = tmdb.TMDB_GENRE_IDS[genre.toLowerCase()];
+      if (!genreId) return [];
+      const items = await tmdb
+        .discover({ type: 'movie', genreId, minScore: 6.5, sort: 'popularity.desc' })
+        .catch(() => []);
+      return items.map((item) => ({
+        item,
+        reason: `You told us you love ${genre.toLowerCase()} — this is one of the best-reviewed in that lane right now.`,
+      }));
+    });
+    const gameRails = gameGenres.slice(0, 2).map(async (slug) => {
+      const g = GAME_GENRES[slug];
+      if (!g) return [];
+      const items = await igdb.getGamesByGenre(g.igdbId).catch(() => []);
+      return items.map((item) => ({
+        item,
+        reason: `You told us you play ${g.label} games — this is one of the best-loved of them.`,
+      }));
+    });
+    const rails = await Promise.all([...filmRails, ...gameRails]);
 
+    const limit = gameRails.length && filmRails.length ? 8 : 6;
     const out: { item: (typeof rails)[0][0]['item']; reason: string }[] = [];
     const used = new Set<string>();
     // Interleave the genre rails so the row alternates rather than showing all
     // of one genre then all of the other.
-    for (let i = 0; out.length < 6 && i < 20; i += 1) {
+    for (let i = 0; out.length < limit && i < 20; i += 1) {
       for (const rail of rails) {
         const entry = rail[i];
         if (!entry) continue;
@@ -920,7 +935,7 @@ export async function picks(req: Request, res: Response): Promise<Response> {
         if (seen.has(key) || used.has(key)) continue;
         used.add(key);
         out.push(entry);
-        if (out.length >= 6) break;
+        if (out.length >= limit) break;
       }
     }
 
