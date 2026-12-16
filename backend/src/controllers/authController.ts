@@ -16,6 +16,8 @@ import {
   sendWelcomeEmail,
 } from '../services/email';
 import * as google from '../services/google';
+import { AuthHandoff } from '../models/AuthHandoff';
+import { CHALLENGE_RE, consumeHandoff, issueLinkTicket, issueLoginCode } from '../services/authHandoff';
 import { describeDevice, displayIp } from '../utils/device';
 import { fail, ok } from '../utils/http';
 import { signToken } from '../utils/jwt';
@@ -686,7 +688,14 @@ export function googleStart(req: Request, res: Response): void {
   }
   // `next` lets a deep link come back to where it started.
   const next = str(req.query.next) || undefined;
-  res.redirect(google.authUrl(google.signState(next)));
+  // The browser's challenge rides in the signed state, so the code issued at
+  // the end can only be redeemed by the browser that started here.
+  const challenge = str(req.query.challenge);
+  if (!CHALLENGE_RE.test(challenge)) {
+    res.redirect(`${env.frontendUrl}/signin?error=google_state`);
+    return;
+  }
+  res.redirect(google.authUrl(google.signState(next, challenge)));
 }
 
 /**
@@ -694,8 +703,18 @@ export function googleStart(req: Request, res: Response): void {
  *
  * Google returns the user here with `?code&state`. Everything ends in a redirect
  * back to the frontend — the user is mid-navigation in a browser, so a JSON
- * error body would be a dead end. Success carries the Velvet JWT in the query
- * for `/auth/callback` to store; failure carries a reason for /login to show.
+ * error body would be a dead end. Failure carries a reason for /signin to show.
+ *
+ * Success carries a **one-time code**, never the session. It used to carry the
+ * seven-day JWT itself, which then sat in browser history, the host's access
+ * logs and anything else that records URLs. The code works once, for 60
+ * seconds, and only as the body of POST /api/auth/google/exchange.
+ *
+ * A Google identity whose email matches a Velvet account that has never been
+ * linked to Google is NOT linked here. That account's owner has to prove it
+ * is theirs — by signing in with its password — and only then is Google
+ * attached (POST /api/auth/google/link). The redirect carries a link ticket
+ * that is useless without that password.
  */
 export async function googleCallback(req: Request, res: Response): Promise<void> {
   const bounce = (path: string) => res.redirect(`${env.frontendUrl}${path}`);
@@ -709,7 +728,7 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
     const code = str(req.query.code);
     const state = verifyStateOrNull(str(req.query.state));
     if (!code) return bounce('/signin?error=google_failed');
-    if (!state) return bounce('/signin?error=google_state');
+    if (!state || !state.challenge || !CHALLENGE_RE.test(state.challenge)) return bounce('/signin?error=google_state');
 
     const profile = await google.exchangeCode(code);
 
@@ -717,8 +736,63 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
     // an unverified Google address could belong to someone else entirely.
     if (!profile.emailVerified) return bounce('/signin?error=google_unverified');
 
-    const { user, existed } = await findOrCreateGoogleUser(profile);
+    const next = state.next && state.next.startsWith('/') && !state.next.startsWith('//') ? state.next : '';
+    const resolved = await resolveGoogleUser(profile);
 
+    if (resolved.kind === 'conflict') return bounce('/signin?error=google_other');
+    if (resolved.kind === 'link') {
+      const ticket = await issueLinkTicket(profile, next || null, state.challenge);
+      // After '#': a fragment is never sent to a server, so the ticket stays
+      // out of the website host's request logs.
+      const query = next ? `?${new URLSearchParams({ next }).toString()}` : '';
+      return bounce(`/signin${query}#google_link=${ticket}`);
+    }
+
+    const { user, existed } = resolved;
+    // A sign-in to an account that already existed. A brand-new account is a
+    // signup, not a login, and gets no alert.
+    if (existed) alertNewLogin(user, req, 'google');
+
+    const handoff = await issueLoginCode(user.id, {
+      next: next || null,
+      onboarding: !user.onboardingCompleted,
+      challenge: state.challenge,
+    });
+    // After '#', for the same reason: the code never reaches a request log.
+    return bounce(`/auth/callback#code=${handoff}`);
+  } catch (err) {
+    console.error('google callback error:', err);
+    return bounce('/signin?error=google_failed');
+  }
+}
+
+/** Why a link ticket was not redeemed, for the log. Names a category, never a value. */
+async function linkRefusal(raw: unknown, verifier: unknown): Promise<string> {
+  if (typeof raw !== 'string' || !/^[a-f0-9]{64}$/.test(raw)) return 'no ticket sent';
+  if (typeof verifier !== 'string' || !verifier) return 'no verifier sent (the tab lost it, or the page predates binding)';
+  const live = await AuthHandoff.exists({
+    codeHash: hashCredentialToken(raw),
+    purpose: 'link',
+    expiresAt: { $gt: new Date() },
+  });
+  return live ? 'verifier did not match this ticket (a different tab or attempt)' : 'ticket expired, used or unknown';
+}
+
+const verifyStateOrNull = (state: string) => (state ? google.verifyState(state) : null);
+
+/**
+ * POST /api/auth/google/exchange — `{ code }` → the session.
+ *
+ * The code is taken out of the store in the same read that finds it, so it
+ * works exactly once; expired, reused and made-up codes get one answer.
+ */
+export async function googleExchange(req: Request, res: Response): Promise<Response> {
+  try {
+    const body = req.body as Record<string, unknown> | undefined;
+    const handoff = await consumeHandoff(body?.code, 'login', body?.verifier);
+    if (!handoff?.userId) return fail(res, 'That sign-in link has expired or was already used. Please sign in again.', 400);
+    const user = await User.findById(handoff.userId);
+    if (!user) return fail(res, 'That sign-in link has expired or was already used. Please sign in again.', 400);
     const token = signToken({
       userId: user.id,
       username: user.username,
@@ -726,56 +800,74 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
       // Whatever the account is on now. A fresh sign-in is not a revocation.
       tokenVersion: user.tokenVersion ?? 1,
     });
-
-    // A sign-in to an account that already existed — including a local account
-    // Google has just been linked to. A brand-new account is a signup, not a
-    // login, and gets no alert.
-    if (existed) alertNewLogin(user, req, 'google');
-
-    const next = state.next && state.next.startsWith('/') ? state.next : '';
-    const params = new URLSearchParams({ token });
-    if (next) params.set('next', next);
-    if (!user.onboardingCompleted) params.set('onboarding', '1');
-
-    return bounce(`/auth/callback?${params.toString()}`);
+    return ok(res, { token, user: user.toJSON(), next: handoff.next, onboarding: handoff.onboarding });
   } catch (err) {
-    console.error('google callback error:', err);
-    return bounce('/signin?error=google_failed');
+    console.error('google exchange error:', err);
+    return fail(res, 'Could not finish signing in. Please try again.', 500);
   }
 }
 
-const verifyStateOrNull = (state: string) => (state ? google.verifyState(state) : null);
+/**
+ * POST /api/auth/google/link — `{ ticket }`, signed in.
+ *
+ * The second half of linking: the caller has just proved they own this
+ * account by signing in to it, and the ticket says which Google identity
+ * asked to join it. Both must name the same email address, and neither side
+ * may already be linked elsewhere.
+ */
+export async function googleLink(req: Request, res: Response): Promise<Response> {
+  try {
+    const body = req.body as Record<string, unknown> | undefined;
+    const ticket = await consumeHandoff(body?.ticket, 'link', body?.verifier);
+    if (!ticket?.googleId || !ticket.email) {
+      // Which of the three it was, by category only — never the values.
+      console.warn(`google link refused: ${await linkRefusal(body?.ticket, body?.verifier)}`);
+      return fail(res, 'That Google connection request has expired. Use Continue with Google again.', 400);
+    }
+    const user = await User.findById(req.user!.userId);
+    if (!user) return fail(res, 'User not found', 404);
+    if (user.email.toLowerCase() !== ticket.email) {
+      return fail(res, 'That Google account uses a different email address, so it was not connected.', 403);
+    }
+    if (user.googleId && user.googleId !== ticket.googleId) {
+      return fail(res, 'This Velvet account is already connected to a different Google account.', 409);
+    }
+    const taken = await User.exists({ googleId: ticket.googleId, _id: { $ne: user._id } });
+    if (taken) return fail(res, 'That Google account is already connected to another Velvet account.', 409);
+
+    user.googleId = ticket.googleId;
+    // Google vouched for the address, and the owner just proved the password.
+    user.emailVerified = true;
+    user.emailVerificationToken = null;
+    user.emailVerificationExpires = null;
+    if (!user.profilePhoto && ticket.picture) user.profilePhoto = ticket.picture;
+    await user.save();
+    return ok(res, { user: user.toJSON(), linked: true });
+  } catch (err) {
+    console.error('google link error:', err);
+    return fail(res, 'Could not connect Google. Please try again.', 500);
+  }
+}
 
 /**
- * Resolves a Google profile to a Velvet account, creating one if needed.
+ * Resolves a Google profile to a Velvet account.
  *
- * Three cases, in order:
- *  1. Known googleId          → sign in.
- *  2. Known email             → link the googleId to that account and sign in,
- *                               which is what the spec asks for. `authProvider`
- *                               keeps recording how the account was *created*,
- *                               so a local account that links Google can still
- *                               use its password.
- *  3. Neither                 → create, verified, with a derived handle.
- *
- * `existed` is false only for case 3, which is what the login alert keys on.
+ *  1. Known googleId → sign in (every account already linked keeps working).
+ *  2. Known email, not linked to Google → `link`: the owner must prove the
+ *     account is theirs first. This used to link silently, which handed an
+ *     account to whoever controlled a Google identity with that address.
+ *  3. Known email, linked to a *different* Google identity → `conflict`.
+ *     This used to overwrite the stored googleId.
+ *  4. Neither → create, verified, with a derived handle.
  */
-async function findOrCreateGoogleUser(profile: google.GoogleProfile) {
+async function resolveGoogleUser(profile: google.GoogleProfile) {
   const byGoogleId = await User.findOne({ googleId: profile.googleId });
-  if (byGoogleId) return { user: byGoogleId, existed: true };
+  if (byGoogleId) return { kind: 'login' as const, user: byGoogleId, existed: true };
 
-  const byEmail = await User.findOne({ email: profile.email });
+  const byEmail = await User.findOne({ email: profile.email.toLowerCase() });
   if (byEmail) {
-    byEmail.googleId = profile.googleId;
-    // Google has vouched for the address, so any pending verification is moot.
-    byEmail.emailVerified = true;
-    byEmail.emailVerificationToken = null;
-    byEmail.emailVerificationExpires = null;
-    // Only adopt Google's photo when there isn't one already — never overwrite
-    // an avatar the user uploaded themselves.
-    if (!byEmail.profilePhoto && profile.picture) byEmail.profilePhoto = profile.picture;
-    await byEmail.save();
-    return { user: byEmail, existed: true };
+    if (byEmail.googleId) return { kind: 'conflict' as const };
+    return { kind: 'link' as const };
   }
 
   const created = await User.create({
@@ -788,7 +880,7 @@ async function findOrCreateGoogleUser(profile: google.GoogleProfile) {
     emailVerified: true,
     // No passwordHash: the schema only requires one for local accounts.
   });
-  return { user: created, existed: false };
+  return { kind: 'login' as const, user: created, existed: false };
 }
 
 /**
