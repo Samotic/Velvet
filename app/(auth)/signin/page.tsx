@@ -50,11 +50,9 @@ function SignIn() {
    */
   const [googleLink, setGoogleLink] = useState<string | null>(null);
   useEffect(() => {
-    // Carried after '#' so it never reaches a server log; `?google_link=` is
-    // still read for links issued by the previous API during the rollout.
-    const fromHash = new URLSearchParams(window.location.hash.slice(1)).get('google_link');
-    setGoogleLink(fromHash ?? params.get('google_link'));
-  }, [params]);
+    // Carried after '#' so it never reaches a server log.
+    setGoogleLink(new URLSearchParams(window.location.hash.slice(1)).get('google_link'));
+  }, []);
   const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 
   // A failed Google round trip comes back as ?error= — surface it in the same

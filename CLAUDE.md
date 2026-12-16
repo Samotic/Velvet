@@ -345,8 +345,8 @@ that flag flips at step 1, so keying on it would redirect users home mid-flow.
 
 - **Google OAuth runs in Express, not the frontend.** `GET /api/auth/google`
   redirects to Google; `/api/auth/google/callback` exchanges the code, resolves
-  or creates the account, and bounces to `/auth/callback?token=…`, which stores
-  the JWT like any other login. `next-auth` was considered and rejected: it puts
+  or creates the account, and bounces to `/auth/callback#code=…`, which trades
+  the one-time code for the JWT and stores it like any other login. `next-auth` was considered and rejected: it puts
   the client secret in the browser bundle, opens a second Mongo connection that
   skips the Mongoose models, and issues a **cookie** session the Express API
   cannot read — so every API call after a Google login would 401.

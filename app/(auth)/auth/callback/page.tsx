@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { Suspense, useEffect, useRef } from 'react';
 
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -14,14 +14,13 @@ import { exchangeGoogleCode, forgetGoogleVerifier } from '@/lib/auth';
  * The URL carries a one-time code, never the session: the code works once,
  * for a minute, and only as the body of POST /api/auth/google/exchange. It is
  * wiped from the address bar before anything else happens, and whatever copy
- * history or a log kept is dead by the time anyone could read it.
- *
- * `?token=` is still read for the few minutes a deploy can put the new page in
- * front of the old API; remove it once that API is gone.
+ * history or a log kept is dead by the time anyone could read it. The code
+ * arrives after '#', which is never sent to a server, so no request log ever
+ * holds it. There is no query form and no `?token=`: a session in the URL is
+ * exactly what this page exists to prevent.
  */
 function GoogleCallback() {
   const router = useRouter();
-  const params = useSearchParams();
   const { checkAuth } = useAuth();
 
   // Effects can run twice in dev StrictMode; the redirect must only be armed once.
@@ -31,10 +30,7 @@ function GoogleCallback() {
     if (handled.current) return;
     handled.current = true;
 
-    // After '#' (never sent to a server, so never in a request log); the
-    // query form is still read for codes issued by the previous API.
-    const code = new URLSearchParams(window.location.hash.slice(1)).get('code') ?? params.get('code');
-    const legacyToken = params.get('token');
+    const code = new URLSearchParams(window.location.hash.slice(1)).get('code');
     // Out of the address bar (and this history entry) before the code is spent.
     window.history.replaceState(null, '', '/auth/callback');
 
@@ -57,12 +53,8 @@ function GoogleCallback() {
         .catch(() => router.replace('/signin?error=google_code'));
       return;
     }
-    if (legacyToken) {
-      finish(legacyToken, params.get('next'), params.get('onboarding') === '1');
-      return;
-    }
     router.replace('/signin?error=google_failed');
-  }, [params, router, checkAuth]);
+  }, [router, checkAuth]);
 
   return <Loading label="Signing you in" />;
 }
