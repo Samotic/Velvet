@@ -54,10 +54,12 @@ export const redirectUri = (): string =>
 interface StatePayload {
   nonce: string;
   next?: string;
+  /** SHA-256 of a secret only the browser that pressed the button holds. */
+  challenge?: string;
 }
 
-export function signState(next?: string): string {
-  const payload: StatePayload = { nonce: Math.random().toString(36).slice(2), next };
+export function signState(next?: string, challenge?: string): string {
+  const payload: StatePayload = { nonce: Math.random().toString(36).slice(2), next, challenge };
   return jwt.sign(payload, env.jwtSecret, { expiresIn: '10m' });
 }
 
@@ -66,9 +68,13 @@ export function verifyState(state: string): StatePayload | null {
   try {
     const decoded = jwt.verify(state, env.jwtSecret);
     if (typeof decoded === 'string') return null;
-    const { nonce, next } = decoded as Record<string, unknown>;
+    const { nonce, next, challenge } = decoded as Record<string, unknown>;
     if (typeof nonce !== 'string') return null;
-    return { nonce, next: typeof next === 'string' ? next : undefined };
+    return {
+      nonce,
+      next: typeof next === 'string' ? next : undefined,
+      challenge: typeof challenge === 'string' ? challenge : undefined,
+    };
   } catch {
     return null;
   }

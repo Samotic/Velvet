@@ -350,28 +350,45 @@ that flag flips at step 1, so keying on it would redirect users home mid-flow.
   the client secret in the browser bundle, opens a second Mongo connection that
   skips the Mongoose models, and issues a **cookie** session the Express API
   cannot read — so every API call after a Google login would 401.
-- **SECURITY GAP — the Google callback puts a live session token in the URL.**
-  `googleCallback` redirects to `/auth/callback?token=<JWT>`, and that JWT is a
-  full session, valid for **seven days**. A query string is kept wherever URLs
-  are kept: the browser's history (`router.replace` on the callback page only
-  keeps it out of the *back stack*, not out of history), the frontend host's
-  access logs, the Next dev server's request log, and anything else that
-  records page URLs. Whoever can read one of those can act as that user until
-  the token expires or its `tokenVersion` is bumped (a password reset does).
-  Email/password sign-in is unaffected — its token arrives in a response body.
-  **Not fixed yet.** The likely fixes, strongest first:
-  - **A one-time exchange code.** The API redirects with `?code=…` — random,
-    stored hashed like the other credential tokens, single-use, expiring in
-    about a minute — and the callback page POSTs it for the JWT. What reaches
-    history and logs is dead by the time anyone reads it. Closes both leaks.
-  - **The fragment** (`/auth/callback#token=…`). Browsers never send a
-    fragment to the server, so it stays out of access logs — but it is still
-    recorded in browser history, so on its own it closes only half the gap.
+- **The Google callback hands over a one-time code, never the session.**
+  `googleCallback` redirects to `/auth/callback#code=…`: 32 random bytes,
+  stored only as a SHA-256 hash in `AuthHandoff` (`services/authHandoff.ts`),
+  valid for 60 seconds and deleted by the same `findOneAndDelete` that reads
+  it, so two racing exchanges get exactly one session. The callback page wipes
+  it from the address bar and `POST /api/auth/google/exchange` trades it for
+  the JWT. Until 2026-12 the seven-day JWT itself went in the URL.
+  - **It travels after `#`.** A fragment is never sent to a server, so the
+    code (and the link ticket below) never appears in the website host's
+    request log. Do not move it back into the query string.
+  - **It is bound to the tab that started the sign-in**, PKCE-style. The
+    button (`startGoogleSignIn` in `lib/auth.ts`) makes a random verifier,
+    keeps it in `sessionStorage`, and sends only its SHA-256 as `challenge`;
+    the challenge rides in the signed OAuth state and is stored with the code.
+    The exchange must present the verifier. A copied code is useless in any
+    other session, and a wrong verifier matches nothing, so it cannot burn the
+    code before its owner uses it. A start without a valid challenge is
+    refused (`google_state`). This needs Web Crypto — a secure context — which
+    production and `localhost` both are.
 - The redirect URI registered with Google is the **API's** origin
   (`{API_URL}/api/auth/google/callback`), not the frontend's.
-- A Google profile resolves in three steps: known `googleId` → sign in; known
-  email → link the id and sign in; neither → create, already verified, with a
-  handle derived from the address.
+- A Google profile resolves in three steps: known `googleId` → sign in;
+  neither id nor email known → create, already verified, with a handle derived
+  from the address; **known email, different or no `googleId` → never linked
+  automatically.** Whoever controls a Google account with someone's address
+  must not inherit that person's Velvet account. The callback issues a
+  ten-minute, single-use *link ticket* (`purpose: 'link'`, same hashed store)
+  and sends the browser to `/signin?google_link=…`; the user signs in with the
+  account's **password**, and only then does `POST /api/auth/google/link`
+  attach the id — and only if the ticket's email is the signed-in account's,
+  the account has no other `googleId`, and no other account holds this one.
+  An account already linked to a *different* Google identity gets
+  `error=google_other`. Accounts linked before this keep signing straight in.
+  Sign in with Apple (iOS, not built yet) must use the same ticket path: its
+  hidden-email relay addresses never match an existing account, so they create
+  a new one rather than attaching to the wrong one. `npm run verify:google`
+  covers all of it against a stubbed Google, including a real 60-second
+  wait and a scan of every log line for codes, tickets and sessions
+  (`-- --quick` skips the wait).
 - **Credential tokens are stored hashed** (SHA-256) and the raw value only ever
   exists in the email. `passwordHash` and all four token fields are
   `select: false` *and* deleted in the `toJSON` transform.

@@ -6,6 +6,8 @@ import {
   completeOnboarding,
   forgotPassword,
   googleCallback,
+  googleExchange,
+  googleLink,
   googleStart,
   login,
   logout,
@@ -91,6 +93,10 @@ router.get('/google', authLimiter, googleStart);
 //   /api/auth/callback/google   — the passport / NextAuth convention
 router.get('/google/callback', googleCallback);
 router.get('/callback/google', googleCallback);
+// The callback hands the browser a one-time code; these turn it into a session,
+// or attach Google to an account its owner has just signed in to.
+router.post('/google/exchange', authLimiter, googleExchange);
+router.post('/google/link', authLimiter, requireAuth, googleLink);
 
 router.get('/check-username', lookupLimiter, checkUsername);
 router.get('/onboarding-status', requireAuth, onboardingStatus);
